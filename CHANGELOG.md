@@ -4,6 +4,8 @@ This log documents significant changes for each release.
 
 ## Not yet released
 
+## [1.4.1629] - 2026-09-01
+
 * Make live locale tests edition-neutral while explicitly validating English and, when installed, Argentinian Spanish terms
 
 ## [1.4.1627] - 2026-08-29
