@@ -109,6 +109,19 @@
   nil
   (parse-filename [_] nil))
 
+(s/fdef reporting-parser
+  :args (s/cat :parser ::snomed/parser :file ::snomed/file :headings (s/nilable ::snomed/headings))) ;; an empty file has no headings
+(defn reporting-parser
+  "Return a parser that parses a row using `parser`, throwing an exception
+  identifying the file and the row if the row cannot be parsed."
+  [parser file headings]
+  (fn [row]
+    (try
+      (parser row)
+      (catch Exception e
+        (throw (ex-info (str "Invalid row in '" file "'\n" (pr-str headings) "\n" (pr-str row))
+                        {:file file :headings headings :row row} e))))))
+
 (defn process-file
   "Process the specified file, streaming batched results to the channel
   specified, blocking if channel not being drained.
@@ -134,6 +147,7 @@
         (with-open [reader (io/reader f)]
           (let [csv-data (csv/read-csv reader :separator \tab :quote \u0000)
                 headings (first csv-data)
+                parser (reporting-parser parser f headings)
                 data (rest csv-data)
                 batches (->> data
                              (partition-all batch-size)

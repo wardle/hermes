@@ -53,13 +53,16 @@
 (def core-examples
   [{:filename "sct2_Concept_Full_INT_20180131.txt"
     :type     :info.snomed/Concept
+    :headings ["id" "effectiveTime" "active" "moduleId" "definitionStatusId"]
     :data     [["100005" "20020131" "0" "900000000000207008" "900000000000074008"]]}
    {:filename "sct2_Description_Full-en_INT_20180131.txt"
     :type     :info.snomed/Description
+    :headings ["id" "effectiveTime" "active" "moduleId" "conceptId" "languageCode" "typeId" "term" "caseSignificanceId"]
     :data     [["101013" "20020131" "1" "900000000000207008" "126813005" "en" "900000000000013009"
                 "Neoplasm of anterior aspect of epiglottis" "900000000000020002"]]}
    {:filename "sct2_Relationship_Full_INT_20180131.txt"
     :type     :info.snomed/Relationship
+    :headings ["id" "effectiveTime" "active" "moduleId" "sourceId" "destinationId" "relationshipGroup" "typeId" "characteristicTypeId" "modifierId"]
     :data     [["100022" "20020131" "1" "900000000000207008" "100000000" "102272007" "0" "116680003" "900000000000011006" "900000000000451002"]]}])
 
 (deftest test-valid?
@@ -69,7 +72,8 @@
 
 (defn test-example [m]
   (let [t (:type m)
-        r (snomed/parse-batch m)
+        parser (:parser (snomed/parse-snomed-filename (:filename m)))
+        r (snomed/parse-batch (assoc m :file (:filename m) :parser parser))
         v (doall (map #(= t (snomed/identifier->type (:id %))) (:data r)))]
     (is (every? true? v))))
 

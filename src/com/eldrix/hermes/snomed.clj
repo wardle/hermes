@@ -920,17 +920,18 @@
 
 (s/def ::type parsers)
 (s/def ::data seq)
-(s/def ::batch (s/keys :req-un [::type ::data]))
+(s/def ::file some?)
+(s/def ::parser ifn?)
+(s/def ::headings (s/coll-of string?))
+(s/def ::batch (s/keys :req-un [::file ::type ::parser ::headings ::data]))
 
+(s/fdef parse-batch
+  :args (s/cat :batch ::batch))
 (defn parse-batch
-  "Lazily parse a batch of SNOMED entities, returning a batch with
+  "Parse a batch of SNOMED entities, returning a batch with
   data as parsed entities and not simply raw imported data."
-  [batch]
-  (when-not (s/valid? ::batch batch)
-    (throw (ex-info "invalid batch:" (s/explain-data ::batch batch))))
-  (if-let [parser (or (:parser batch) (get parsers (:type batch)))]
-    (assoc batch :data (doall (map parser (:data batch))))
-    (throw (ex-info "no parser for batch type" (:type batch)))))
+  [{:keys [parser data] :as batch}]
+  (assoc batch :data (mapv parser data))) ;; avoid laziness
 
 (derive :info.snomed/Concept :info.snomed/Component)
 (derive :info.snomed/Description :info.snomed/Component)
@@ -1324,6 +1325,4 @@
 
   (valid? {:wibble "Hi there" :flibble "Flibble"})
 
-  (isa? (class (->Concept 24700007 (LocalDate/now) true 0 0)) :info.snomed/Concept)
-
-  (parse-batch {:type :info.snomed/Concept :data [["24700007" "20200101" "true" "0" "0"]]}))
+  (isa? (class (->Concept 24700007 (LocalDate/now) true 0 0)) :info.snomed/Concept))
