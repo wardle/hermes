@@ -830,7 +830,7 @@
     (v 9)                                                   ;; proximal primitive refinement
     (v 10)                                                  ;; domain template for precoordination
     (v 11)                                                  ;; domain template for postcoordination
-    (v 12)))                                                ;; guide URL
+    (get v 12 "")))                                         ;; guide URL - may be empty, so may be missing
 (defmethod ->vec MRCMDomainRefsetItem [r]
   (mapv #(get r %)
         [:id :effectiveTime :active :moduleId :refsetId :referencedComponentId
