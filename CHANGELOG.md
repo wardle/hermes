@@ -16,6 +16,7 @@ This log documents significant changes for each release.
 * Upgrade Pedestal to 1.0.0, which brings Jetty 12.0.36, and netty-buffer to 4.1.142.Final, for security fixes in Jetty and Netty
 * Upgrade other dependencies, including Clojure 1.12.8, logback 1.6.8 and lmdbjava 0.9.4, which bundles LMDB 0.9.38 rather than 0.9.33. Existing databases open unchanged
 * The Lucene 10 build moves from Lucene 10.4.0 to 10.6.1. A search index written by Lucene 10.6.1 cannot be opened by Lucene 10.4.0, so a database built with this Lucene 10 build cannot be opened by an earlier one
+* Speed up `all-parents`, `all-children`, `paths-to-root` and `subsumed-by?`. Each walk of the hierarchy now uses one LMDB cursor and one key buffer, rather than opening a cursor and allocating buffers for every concept visited, and `subsumed-by?` stops at the first match rather than building the full set of ancestors. On the UK edition, for multiple sclerosis, `all-parents` takes 11 µs rather than 44 µs, `all-children` 11 µs rather than 36 µs, `paths-to-root` 38 µs rather than 138 µs, and `subsumed-by?` between 2 and 11 µs rather than 42 µs. Functions built on them gain too: `extended-concept` takes 85 µs rather than 161 µs and `properties` 176 µs rather than 414 µs. `subsumed-by?` with a nil subsumer now throws rather than returning false
 
 ## [1.4.1629] - 2026-09-01
 
