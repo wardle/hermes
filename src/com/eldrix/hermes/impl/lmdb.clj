@@ -35,7 +35,7 @@
            (com.eldrix.hermes.snomed Concept Description Relationship ConcreteValue)
            (java.util UUID)
            (java.io Closeable File)
-           (java.nio.file Files Path CopyOption StandardCopyOption)))
+           (java.nio.file Files Path CopyOption OpenOption StandardCopyOption StandardOpenOption)))
 
 (set! *warn-on-reflection* true)
 
@@ -86,6 +86,13 @@
   [^Env env]
   (set (map #(String. ^bytes % StandardCharsets/UTF_8) (.getDbiNames env))))
 
+(defn create-sparse-file
+  "Create an empty file `f` unless it exists, as a sparse file where the
+  filesystem supports them."
+  [^File f]
+  (when-not (.exists f)
+    (.close (Files/newByteChannel (.toPath f) (into-array OpenOption [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE StandardOpenOption/SPARSE])))))
+
 (defn- open*
   "Open a store at the path specified.
   f          : path of directory, anything coercible by clojure.io/as-file
@@ -100,6 +107,9 @@
     (let [root-path (.toPath f')
           core-f (.toFile (.resolve root-path "core.db"))
           refsets-f (.toFile (.resolve root-path "refsets.db"))
+          _ (when-not read-only?
+              (create-sparse-file core-f)
+              (create-sparse-file refsets-f))
           ^Env core-env (-> (Env/create ByteBufProxy/PROXY_NETTY)
                             (.setMapSize map-size) (.setMaxDbs 9)
                             (.open core-f (into-array EnvFlags (if read-only? ro-env-flags rw-env-flags))))
@@ -195,6 +205,7 @@
         srcs (mapv #(.openDbi env ^bytes % (make-dbi-flags true)) names)
         staging (File. (str (.getPath f) ".tmp"))]
     (Files/deleteIfExists (.toPath staging))
+    (create-sparse-file staging)
     (try
       (with-open [^Env dst (-> (Env/create ByteBufProxy/PROXY_NETTY)
                                (.setMapSize (.mapSize (.info env)))
