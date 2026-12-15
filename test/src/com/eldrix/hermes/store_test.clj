@@ -171,6 +171,20 @@
                                   (partition 2 1 path)))
                         paths))
             (is (= all-parents1 (set (apply concat paths))))))
+        (let [parent-relationships (store/parent-relationships store 24700007)
+              parent-relationships-expanded (store/parent-relationships-expanded store 24700007)
+              descriptions (:descriptions (store/extended-concept store 24700007))]
+          (is (= (update-vals parent-relationships #(store/all-parents store %)) parent-relationships-expanded))
+          (is (= (select-keys parent-relationships-expanded [snomed/IsA])
+                 (store/parent-relationships-expanded store 24700007 snomed/IsA)))
+          (is (some #(seq (:preferredIn %)) descriptions))
+          (is (some #(seq (:acceptableIn %)) descriptions)))
+        (let [refset-ids (store/all-children store snomed/HistoricalAssociationReferenceSet)
+              source-ids (into #{} (mapcat #(store/source-association-referenced-components store 24700007 %)) refset-ids)
+              same-as-ids (store/source-association-referenced-components store 24700007 snomed/SameAsReferenceSet)]
+          (is (not= same-as-ids source-ids))
+          (is (= source-ids (store/source-historical store 24700007)))
+          (is (= same-as-ids (store/source-historical store 24700007 [snomed/SameAsReferenceSet]))))
         (is (store/is-a? store 24700007 6118003))
         (is (store/is-a? store 24700007 138875005))
         (is (store/is-a? store 24700007 24700007))
@@ -181,7 +195,9 @@
     (let [gb (store/preferred-synonym store 80146002 [999000691000001104 900000000000508004 999001261000000100])
           usa (store/preferred-synonym store 80146002 [900000000000509007])]
       (is (= "Appendicectomy" (:term gb)))
-      (is (= "Appendectomy" (:term usa))))
+      (is (= "Appendectomy" (:term usa)))
+      (is (= gb (store/preferred-synonym store 80146002 [900000000000508004 900000000000509007])))
+      (is (= usa (store/preferred-synonym store 80146002 [900000000000509007 900000000000508004]))))
     (let [lang-match-fn (lang/make-match-fn store nil)]
       (is (= "Appendicectomy" (:term (store/preferred-synonym store 80146002 (lang-match-fn "en-GB")))))
       (is (= "Appendectomy" (:term (store/preferred-synonym store 80146002 (lang-match-fn "en-US"))))))))
