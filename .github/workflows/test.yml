@@ -7,10 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         java-version: ['17', '21', '25']
     steps:
       - uses: actions/checkout@v6
@@ -37,6 +38,19 @@ jobs:
 
       - name: Compilation check
         run:  clojure -M:dev:owl:check
+
+      # Temporary: shows LMDB store file sizes on each platform; remove once confirmed
+      - name: Print store file sizes before and after compact
+        shell: bash
+        run: |
+          clojure -M:run --db compact-check.db import test/resources/example-snapshot index
+          echo "Before compact (bytes, then kB allocated):"
+          ls -l compact-check.db/store.db
+          du -k compact-check.db/store.db/*.db
+          clojure -M:run --db compact-check.db compact
+          echo "After compact (bytes, then kB allocated):"
+          ls -l compact-check.db/store.db
+          du -k compact-check.db/store.db/*.db
 
       - name: Clojure tests
         run: clojure -M:test -e :live
