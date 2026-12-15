@@ -27,7 +27,7 @@
             [clojure.java.io :as io]
             [clojure.spec.alpha :as s]
             [com.eldrix.hermes.impl.ser :as ser])
-  (:import [org.lmdbjava Env EnvFlags DbiFlags Dbi ByteBufProxy PutFlags Txn GetOp CopyFlags Cursor]
+  (:import [org.lmdbjava Env EnvFlags DbiFlags Dbi ByteBufProxy PutFlags Txn GetOp CopyFlags Cursor SeekOp]
            (java.nio.file.attribute FileAttribute)
            (io.netty.buffer PooledByteBufAllocator ByteBuf)
            (java.nio.charset StandardCharsets)
@@ -136,7 +136,77 @@
   (^Closeable [f opts]
    (open* f opts)))
 
+(def ^:private append-put-flags (into-array PutFlags [PutFlags/MDB_APPEND]))
+
+(def ^:private append-dup-put-flags (into-array PutFlags [PutFlags/MDB_APPENDDUP]))
+
+(defn copy-dbi-in-key-order
+  "Copy the entries of `src`, read through `txn`, into a new database in `dst`
+  with the same name and flags. Entries are written in key order with
+  MDB_APPEND, or MDB_APPENDDUP for each further value of a key in an
+  MDB_DUPSORT database. Returns the number of entries copied.
+
+  Options:
+
+  - `:batch-size` : maximum entries per write transaction, default 100000"
+  ([src txn dst]
+   (copy-dbi-in-key-order src txn dst {}))
+  ([^Dbi src ^Txn txn ^Env dst {:keys [batch-size] :or {batch-size 100000}}]
+   (let [batch-size (long batch-size)
+         ^java.util.List flags (.listFlags src txn)
+         ^Dbi dbi (.openDbi dst ^bytes (.getName src) ^"[Lorg.lmdbjava.DbiFlags;" (into-array DbiFlags (conj (vec flags) DbiFlags/MDB_CREATE)))]
+     (with-open [^Cursor cursor (.openCursor src txn)]
+       (let [step (if (.contains flags DbiFlags/MDB_DUPSORT)
+                    #(cond (.seek cursor SeekOp/MDB_NEXT_DUP) append-dup-put-flags
+                           (.seek cursor SeekOp/MDB_NEXT_NODUP) append-put-flags)
+                    #(when (.next cursor) append-put-flags))]
+         (loop [row-flags (when (.first cursor) append-put-flags), total 0]
+           (if-not row-flags
+             total
+             (let [[row-flags n] (with-open [^Txn wtxn (.txnWrite dst)]
+                                   (loop [row-flags row-flags, n 0]
+                                     (if (and row-flags (< n batch-size))
+                                       (do (.put dbi wtxn (.key cursor) (.val cursor) ^"[Lorg.lmdbjava.PutFlags;" row-flags)
+                                           (recur (step) (inc n)))
+                                       (do (.commit wtxn) [row-flags n]))))]
+               (recur row-flags (+ total (long n)))))))))))
+
+(defn copy-env-in-key-order
+  "Copy every named database in `env` into a new LMDB environment file `f`,
+  filling each leaf page before starting the next. Each database is copied
+  with [[copy-dbi-in-key-order]] into a staging environment beside `f`, named
+  as `f` with `.tmp` appended, which LMDB then copies into `f` so that `f`
+  holds only the pages in use. The staging file replaces any left by an
+  earlier failed run and is deleted afterwards. Throws if `f` exists. Returns
+  a map of database name to the number of entries copied."
+  [^Env env ^File f]
+  (when (.exists f)
+    (throw (ex-info "File already exists" {:f f})))
+  (let [names (.getDbiNames env)
+        srcs (mapv #(.openDbi env ^bytes % (make-dbi-flags true)) names)
+        staging (File. (str (.getPath f) ".tmp"))]
+    (Files/deleteIfExists (.toPath staging))
+    (try
+      (with-open [^Env dst (-> (Env/create ByteBufProxy/PROXY_NETTY)
+                               (.setMapSize (.mapSize (.info env)))
+                               (.setMaxDbs (count names))
+                               (.open staging (into-array EnvFlags [EnvFlags/MDB_NOSUBDIR EnvFlags/MDB_NOLOCK EnvFlags/MDB_NOSYNC])))
+                  ^Txn txn (.txnRead env)]
+        (let [counts (reduce (fn [acc ^Dbi src]
+                               (assoc acc (String. (.getName src) StandardCharsets/UTF_8)
+                                          (copy-dbi-in-key-order src txn dst)))
+                             {} srcs)]
+          (.copy dst f (into-array CopyFlags [CopyFlags/MDB_CP_COMPACT]))
+          counts))
+      (finally
+        (Files/deleteIfExists (.toPath staging))))))
+
 (defn compact-and-close
+  "Rewrite each environment of `store` in key order and close `store`. Each
+  environment is copied with [[copy-env-in-key-order]] to a staging file
+  beside it, `core2.db` or `refsets2.db`, deleting any left by an earlier
+  failed run. The original files are replaced only once both copies are
+  complete and `store` is closed."
   [^LmdbStore store]
   (let [^Path path (.-rootPath store)
         core (.resolve path "core.db")
@@ -144,9 +214,9 @@
         refsets (.resolve path "refsets.db")
         refsets' (.resolve path "refsets2.db")]
     (Files/deleteIfExists core')
-    (.copy ^Env (.-coreEnv store) (.toFile core') (into-array ^CopyFlags [CopyFlags/MDB_CP_COMPACT]))
+    (copy-env-in-key-order (.-coreEnv store) (.toFile core'))
     (Files/deleteIfExists refsets')
-    (.copy ^Env (.-refsetsEnv store) (.toFile refsets') (into-array ^CopyFlags [CopyFlags/MDB_CP_COMPACT]))
+    (copy-env-in-key-order (.-refsetsEnv store) (.toFile refsets'))
     (.close store)
     (Files/move core' core (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING StandardCopyOption/ATOMIC_MOVE]))
     (Files/move refsets' refsets (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING StandardCopyOption/ATOMIC_MOVE]))))
