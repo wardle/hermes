@@ -1050,7 +1050,8 @@
   dimensionality of the dataset. Returns a sequence of sets of identifiers that
   are in the 'target'. The target can be a collection of identifiers, an ECL
   expression or, for convenience, an identifier representing a reference set.
-  The latter two will be expanded into a set of identifiers.
+  The latter two will be expanded into a set of identifiers. A reference set
+  expands to the components with an active item in that reference set.
 
   Parameters:
 
@@ -1104,8 +1105,8 @@
           (string? target) (ecl->concept-ids svc target)
           ;; a collection should be a collection of identifiers -> make a set
           (coll? target) (set target)
-          ;; a single number will be a refset identifier -> get its members
-          (number? target) (refset-members svc target))]
+          ;; a single number will be a refset identifier -> get its active members
+          (number? target) (refset-members svc target {:active true}))]
     (->> source-concept-ids
          (map #(set/intersection (all-parents svc %) target-concept-ids))
          (map #(store/leaves (.-store svc) %)))))

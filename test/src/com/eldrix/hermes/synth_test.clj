@@ -12,6 +12,7 @@
             [com.eldrix.hermes.impl.search :as search]
             [com.eldrix.hermes.impl.store :as store]
             [com.eldrix.hermes.importer :as importer]
+            [com.eldrix.hermes.mcp :as mcp]
             [com.eldrix.hermes.rf2 :as rf2]
             [com.eldrix.hermes.snomed :as snomed])
   (:import (java.nio.file Files FileVisitOption Path)
@@ -212,6 +213,44 @@
       (is (= #{24700007 80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*")))
       (is (= #{24700007 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active true})))
       (is (= #{80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active false}))))))
+
+(deftest test-map-into-refset
+  (let [{:keys [release-path db-path]} *paths*
+        relationships (for [[sourceId destinationId]
+                            [[6118003 64572001]
+                             [24700007 6118003]
+                             [73211009 64572001]
+                             [22298006 64572001]]]
+                        (gen/generate (rf2/gen-relationship {:sourceId sourceId :destinationId destinationId
+                                                             :typeId snomed/IsA :active true})))
+        items (for [[referencedComponentId active]
+                    [[64572001 true]
+                     [6118003 false]
+                     [73211009 false]
+                     [22298006 true]
+                     [22298006 false]]]
+                (gen/generate (rf2/gen-simple-refset {:refsetId 991411000000109 :referencedComponentId referencedComponentId
+                                                      :active active :fields []})))
+        language-item (gen/generate (rf2/gen-language-refset {:refsetId 999001261000000100 :active true :fields []}))]
+    (write-components release-path "sct2_Relationship_Snapshot_GB1000000_20180401.txt" relationships)
+    (write-components release-path "der2_Refset_SimpleSnapshot_INT_20230131.txt" items)
+    (write-components release-path "der2_cRefset_LanguageSnapshot-en-GB_GB1000000_20180401.txt" [language-item])
+    (hermes/import-snomed (str db-path) [(str release-path)])
+    (hermes/compact (str db-path))
+    (hermes/index (str db-path))
+    (with-open [svc (hermes/open (str db-path))]
+      (is (= [#{64572001} #{64572001} #{64572001} #{22298006} #{64572001}]
+             (hermes/map-into svc [24700007 6118003 73211009 22298006 64572001] 991411000000109))
+          "Only components with an active reference set item are targets")
+      (is (= #{64572001} (hermes/map-concept-into svc 24700007 991411000000109)))
+      (is (= #{64572001 6118003 73211009 22298006} (hermes/refset-members svc 991411000000109)))
+      (is (= #{64572001 22298006} (hermes/refset-members svc 991411000000109 {:active true})))
+      (is (= #{6118003 73211009 22298006} (hermes/refset-members svc 991411000000109 {:active false})))
+      (is (= #{64572001 22298006 (:referencedComponentId language-item)}
+             (hermes/refset-members svc 991411000000109 999001261000000100 {:active true})))
+      (is (= #{64572001 6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109}))))
+      (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active true}))))
+      (is (= #{6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active false})))))))
 
 (comment
   (run-tests)
