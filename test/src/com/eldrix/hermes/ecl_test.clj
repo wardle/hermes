@@ -480,7 +480,13 @@
             neq (hermes/ecl->concept-ids *svc* " ^  447562003 {{ M effectiveTime != \"20000101\" }}")
             eq  (hermes/ecl->concept-ids *svc* " ^  447562003 {{ M effectiveTime = \"20000101\" }}")]
         (is (= all neq) "effectiveTime != an impossibly-early date should match every member")
-        (is (empty? eq) "effectiveTime = an impossibly-early date should match no member")))))
+        (is (empty? eq) "effectiveTime = an impossibly-early date should match no member"))))
+  (testing "M effectiveTime filters apply to a wildcard memberOf"
+    (let [all (hermes/ecl->concept-ids *svc* "^ *")
+          neq (hermes/ecl->concept-ids *svc* "^ * {{ M effectiveTime != \"20000101\" }}")
+          eq  (hermes/ecl->concept-ids *svc* "^ * {{ M effectiveTime = \"20000101\" }}")]
+      (is (= all neq) "effectiveTime != an impossibly-early date should match every member of any reference set")
+      (is (empty? eq) "effectiveTime = an impossibly-early date should match no member of any reference set"))))
 
 (deftest ^:live test-member-of-with-constraint-operator
   (testing "a constraint operator before memberOf applies to the member set (ECL §5.4)"

@@ -1225,28 +1225,27 @@
       :else sub-refinement)))
 
 (defn parse-member-filter--match-search-term-set
-  "matchSearchTermSet = QM ws matchSearchTerm *(mws matchSearchTerm) ws QM
-  Note, as an optimisation, we bring through the reference set identifier "
-  [_ctx refset-id refset-field-name comparison-op loc]
+  "matchSearchTermSet = QM ws matchSearchTerm *(mws matchSearchTerm) ws QM"
+  [_ctx refset-query refset-field-name comparison-op loc]
   (let [terms (zx/xml-> loc :matchSearchTerm zx/text)
         query (members/q-or (map #(members/q-prefix refset-field-name %) terms))]
     (case comparison-op
-      "=" (members/q-and [(members/q-refset-id refset-id) query])
-      "!=" (members/q-not (members/q-refset-id refset-id) query))))
+      "=" (members/q-and [refset-query query])
+      "!=" (members/q-not refset-query query))))
 
 (defn parse-member-filter--wild-search-term-set
   "wildSearchTermSet = QM wildSearchTerm QM
   wildSearchTerm = 1*(anyNonEscapedChar / escapedWildChar)"
-  [_ctx refset-id refset-field-name comparison-op loc]
+  [_ctx refset-query refset-field-name comparison-op loc]
   (let [terms (zx/xml-> loc :wildSearchTerm zx/text)
         query (members/q-or (map #(members/q-wildcard refset-field-name %) terms))]
     (case comparison-op
-      "=" (members/q-and [(members/q-refset-id refset-id) query])
-      "!=" (members/q-not (members/q-refset-id refset-id) query))))
+      "=" (members/q-and [refset-query query])
+      "!=" (members/q-not refset-query query))))
 
 (s/fdef parse-member-filter-typed-search-term
   :args (s/cat :ctx ::ctx
-               :refset-id :info.snomed.Concept/id
+               :refset-query #(instance? Query %)
                :refset-field-name string?
                :comparison-op #{"=" "!="} :loc ::loc))
 (defn parse-member-filter-typed-search-term
@@ -1255,9 +1254,9 @@
   typedSearchTerm = ( [ match ws : ws ] matchSearchTermSet ) / ( wild ws : ws wildSearchTermSet )
   match = (m/M) (a/A) (t/T) (c/C) (h/H)
   wildSearchTermSet = QM wildSearchTerm QM"
-  [ctx refset-id refset-field-name comparison-op loc]
-  (or (zx/xml1-> loc :matchSearchTermSet #(parse-member-filter--match-search-term-set ctx refset-id refset-field-name comparison-op %))
-      (zx/xml1-> loc :wildSearchTermSet #(parse-member-filter--wild-search-term-set ctx refset-id refset-field-name comparison-op %))))
+  [ctx refset-query refset-field-name comparison-op loc]
+  (or (zx/xml1-> loc :matchSearchTermSet #(parse-member-filter--match-search-term-set ctx refset-query refset-field-name comparison-op %))
+      (zx/xml1-> loc :wildSearchTermSet #(parse-member-filter--wild-search-term-set ctx refset-query refset-field-name comparison-op %))))
 
 (def ^:private numeric-comparison-ops
   {"="  members/q-field=
@@ -1268,10 +1267,10 @@
    "!=" members/q-field!=})
 
 (defn parse-member-filter--numeric
-  [_ctx refset-id refset-field-name comparison-op loc]
+  [_ctx refset-query refset-field-name comparison-op loc]
   (let [v (zx/xml1-> loc zx/text parse-long)
         f (or (get numeric-comparison-ops comparison-op) (throw (ex-info "Invalid comparison operator" {:error :invalid-value, :s (zx/text loc), :op comparison-op})))]
-    (members/q-and [(members/q-refset-id refset-id) (f refset-field-name v)])))
+    (members/q-and [refset-query (f refset-field-name v)])))
 
 (defn parse-member-filter--subexpression-constraint
   "Parse a member filter that is a subexpression constraint.
@@ -1280,36 +1279,36 @@
   ```
   ^ [targetComponentId]  900000000000527005 |SAME AS association reference set|  {{ M referencedComponentId =  67415000 |Hay asthma|  }}
   ```"
-  [ctx refset-id refset-field-name comparison-op loc]
+  [ctx refset-query refset-field-name comparison-op loc]
   (let [values (realise-concept-ids ctx (parse-subexpression-constraint ctx loc))]
     (case comparison-op
-      "=" (members/q-and [(members/q-refset-id refset-id) (members/q-field-in refset-field-name values)])
-      "!=" (members/q-not (members/q-refset-id refset-id) (members/q-field-in refset-field-name values))
+      "=" (members/q-and [refset-query (members/q-field-in refset-field-name values)])
+      "!=" (members/q-not refset-query (members/q-field-in refset-field-name values))
       (throw (ex-info "Invalid operation for subexpression constraint" {:error :invalid-value, :s (zx/text loc), :op comparison-op})))))
 
 (defn parse-member-field--boolean
-  [_ctx refset-id refset-field-name comparison-op loc]
+  [_ctx refset-query refset-field-name comparison-op loc]
   (let [v (parse-boolean (zx/text loc))]
     (case comparison-op
-      "=" (members/q-and [(members/q-refset-id refset-id) (members/q-field-boolean refset-field-name v)])
-      "!=" (members/q-and [(members/q-refset-id refset-id) (members/q-field-boolean refset-field-name (not v))]))))
+      "=" (members/q-and [refset-query (members/q-field-boolean refset-field-name v)])
+      "!=" (members/q-and [refset-query (members/q-field-boolean refset-field-name (not v))]))))
 
 (defn parse-member-field-filter
   "memberFieldFilter = refsetFieldName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws
   # numericValue / stringComparisonOperator ws (typedSearchTerm / typedSearchTermSet) / booleanComparisonOperator ws booleanValue /
   ws timeComparisonOperator ws (timeValue / timeValueSet) )"
-  [ctx refset-id loc]
+  [ctx refset-query loc]
   (let [refset-field-name (zx/xml1-> loc :refsetFieldName zx/text)
         comparison-op (or (zx/xml1-> loc :stringComparisonOperator zx/text)
                           (zx/xml1-> loc :expressionComparisonOperator zx/text)
                           (zx/xml1-> loc :numericComparisonOperator zx/text)
                           (zx/xml1-> loc :booleanComparisonOperator zx/text)
                           (zx/xml1-> loc :timeComparisonOperator zx/text))]
-    (or (zx/xml1-> loc :typedSearchTerm #(parse-member-filter-typed-search-term ctx refset-id refset-field-name comparison-op %))
-        (zx/xml1-> loc :typedSearchTermSet :typedSearchTerm #(parse-member-filter-typed-search-term ctx refset-id refset-field-name comparison-op %))
-        (zx/xml1-> loc :numericValue #(parse-member-filter--numeric ctx refset-id refset-field-name comparison-op %))
-        (zx/xml1-> loc :subExpressionConstraint #(parse-member-filter--subexpression-constraint ctx refset-id refset-field-name comparison-op %))
-        (zx/xml1-> loc :booleanValue #(parse-member-field--boolean ctx refset-id refset-field-name comparison-op %))
+    (or (zx/xml1-> loc :typedSearchTerm #(parse-member-filter-typed-search-term ctx refset-query refset-field-name comparison-op %))
+        (zx/xml1-> loc :typedSearchTermSet :typedSearchTerm #(parse-member-filter-typed-search-term ctx refset-query refset-field-name comparison-op %))
+        (zx/xml1-> loc :numericValue #(parse-member-filter--numeric ctx refset-query refset-field-name comparison-op %))
+        (zx/xml1-> loc :subExpressionConstraint #(parse-member-filter--subexpression-constraint ctx refset-query refset-field-name comparison-op %))
+        (zx/xml1-> loc :booleanValue #(parse-member-field--boolean ctx refset-query refset-field-name comparison-op %))
         (throw (ex-info "Unsupported member field filter:" {:error               :not-supported
                                                             :s                   (zx/text loc)
                                                             :refset-field-name   refset-field-name
@@ -1334,42 +1333,42 @@
 (defn parse-member-effective-time-filter
   "effectiveTimeFilter = effectiveTimeKeyword ws timeComparisonOperator ws ( timeValue / timeValueSet )
    timeValueSet = \"(\" ws timeValue *(mws timeValue) ws \")"
-  [_ctx refset-id loc]
+  [_ctx refset-query loc]
   (let [op (zx/xml1-> loc :timeComparisonOperator zx/text)
         f (get time-comparison-ops op)
         values (or (seq (zx/xml-> loc :timeValue parse-time-value)) (zx/xml-> loc :timeValueSet :timeValue parse-time-value))]
-    (members/q-and (into [(members/q-refset-id refset-id)] (mapv #(f "effectiveTime" %) values)))))
+    (members/q-and (into [refset-query] (mapv #(f "effectiveTime" %) values)))))
 
 (defn parse-member-filter--active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue
    booleanComparisonOperator = \"=\" / \"!=\"
    activeValue = activeTrueValue / activeFalseValue"
-  [_ctx refset-id loc]
+  [_ctx refset-query loc]
   (let [active? (boolean (zx/xml1-> loc :activeValue :activeTrueValue))
         op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
-    (members/q-and [(members/q-refset-id refset-id)
+    (members/q-and [refset-query
                     (members/q-field-boolean "active" (if (= "=" op) active? (not active?)))])))
 
 (defn parse-member-filter--module-filter
   "moduleFilter = moduleIdKeyword ws booleanComparisonOperator ws (subExpressionConstraint / eclConceptReferenceSet)"
-  [ctx refset-id loc]
+  [ctx refset-query loc]
   (let [concept-ids (or (seq (zx/xml1-> loc :subExpressionConstraint
                                         #(parse-subexpression-constraint ctx %)
                                         #(realise-concept-ids ctx %)))
                         (zx/xml-> loc :eclConceptReferenceSet :eclConceptReference :conceptId parse-conceptId))
         op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
     (case op
-      "=" (members/q-and [(members/q-refset-id refset-id) (members/q-module-ids concept-ids)])
-      "!=" (members/q-not (members/q-refset-id refset-id) (members/q-module-ids concept-ids)))))
+      "=" (members/q-and [refset-query (members/q-module-ids concept-ids)])
+      "!=" (members/q-not refset-query (members/q-module-ids concept-ids)))))
 
 (defn parse-member-filter
   "memberFilter = memberFieldFilter / moduleFilter / effectiveTimeFilter / activeFilter"
-  [ctx refset-id loc]
+  [ctx refset-query loc]
   ;; note, must try to parse memberFieldFilter last as least specific
-  (or (zx/xml1-> loc :activeFilter #(parse-member-filter--active-filter ctx refset-id %))
-      (zx/xml1-> loc :moduleFilter #(parse-member-filter--module-filter ctx refset-id %))
-      (zx/xml1-> loc :effectiveTimeFilter #(parse-member-effective-time-filter ctx refset-id %))
-      (zx/xml1-> loc :memberFieldFilter #(parse-member-field-filter ctx refset-id %))))
+  (or (zx/xml1-> loc :activeFilter #(parse-member-filter--active-filter ctx refset-query %))
+      (zx/xml1-> loc :moduleFilter #(parse-member-filter--module-filter ctx refset-query %))
+      (zx/xml1-> loc :effectiveTimeFilter #(parse-member-effective-time-filter ctx refset-query %))
+      (zx/xml1-> loc :memberFieldFilter #(parse-member-field-filter ctx refset-query %))))
 
 (s/fdef parse-member-filter-constraint
   :args (s/cat :ctx ::ctx
@@ -1392,17 +1391,13 @@
                          :else
                          (realise-concept-ids ctx (search/q-and [(search/q-descendantOf 900000000000455006) refsets])))]
     (when (seq refset-ids)
-      (let [queries (map (fn [refset-id]
-                           (let [filters (zx/xml-> loc :memberFilter #(parse-member-filter ctx refset-id %))
-                                 filters (if (seq (zx/xml-> loc :memberFilter :activeFilter))
-                                           filters
-                                           (cons (members/q-and [(members/q-refset-id refset-id)
-                                                                 (members/q-field-boolean "active" true)])
-                                                 filters))]
-                             (members/q-and filters)))
-                         refset-ids)
-            q (members/q-or queries)
-            referenced-component-ids (members/search memberSearcher q)]
+      (let [refset-query (members/q-refset-ids refset-ids)
+            filters (zx/xml-> loc :memberFilter #(parse-member-filter ctx refset-query %))
+            filters (if (seq (zx/xml-> loc :memberFilter :activeFilter))
+                      filters
+                      (cons (members/q-and [refset-query (members/q-field-boolean "active" true)])
+                            filters))
+            referenced-component-ids (members/search memberSearcher (members/q-and filters))]
         (search/q-concept-ids referenced-component-ids)))))
 
 (defn parse-history-supplement
@@ -1505,10 +1500,6 @@
         ;; (ECL §5.4: when both are present, memberOf is evaluated first)
         member-query (when member-of
                        (cond
-                         ;; "^ *" = all concepts referenced by any reference set in the substrate
-                         wildcard?
-                         (search/q-memberOfInstalledReferenceSet store)
-
                          ;; "^ languageRefsetId" — its members are descriptions, not concepts (ECL §6.1)
                          (and (:conceptId focus-concept) (store/is-a? store (:conceptId focus-concept) snomed/LanguageTypeReferenceSet))
                          (throw (ex-info "memberOf is not supported on a language reference set, as its members are descriptions"
@@ -1517,6 +1508,10 @@
                          ;; "^ conceptId {{ M mapTarget=\"J45.9\" }}" — memberOf with member filters
                          (seq member-filter-constraints)
                          (search/q-and member-filter-constraints)
+
+                         ;; "^ *" = all concepts referenced by any reference set in the substrate
+                         wildcard?
+                         (search/q-memberOfInstalledReferenceSet store)
 
                          ;; "^ conceptId"
                          (:conceptId focus-concept)
