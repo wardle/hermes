@@ -119,7 +119,7 @@ Both support an optional `constraint` parameter (ECL expression) to scope result
 | Tool | Description |
 |---|---|
 | `membership` | Reference sets a concept belongs to, with names |
-| `refset_members` | All member concept IDs of a reference set |
+| `refset_members` | Component IDs referenced by the items of a reference set, active and inactive unless `active` is given |
 | `refsets` | All installed reference sets, grouped by type |
 
 ### Historical

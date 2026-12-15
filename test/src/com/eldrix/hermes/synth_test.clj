@@ -56,7 +56,7 @@
   (with-open [writer (io/writer (.toFile (.resolve dir filename)))]
     (let [component (first components)
           headings (into (mapv name (keys (dissoc component :fields)))
-                           (or field-headings (gen/generate (s/gen (s/coll-of ::hermes/non-blank-string :count (count (:fields component)))))))]
+                         (or field-headings (gen/generate (s/gen (s/coll-of ::hermes/non-blank-string :count (count (:fields component)))))))]
       (.write writer (str (str/join "\t" headings) \newline))
       (doall (->> components (map snomed/unparse) (map #(.write writer (str (str/join "\t" %) \newline))))))))
 
@@ -73,8 +73,6 @@
                                    (throw (ex-info "SNOMED CT loading error:" (ex-data o))))
                                  (when o
                                    (recur (a/<!! ch))))))))))
-
-
 
 (deftest test-null-refset-field-import
   (let [{:keys [release-path db-path store-path]} *paths*
@@ -187,6 +185,33 @@
     (is (every? :valid (hermes/module-dependencies* [module-1 module-2 module-3])) "Synthetically generated module dependencies should be valid")
     (let [module-4 (gen/generate (rf2/gen-module-dependency-refset (assoc template :moduleId 449080006 :referencedComponentId 999000011000000103)))]
       (is (not-every? :valid (hermes/module-dependencies* (conj modules module-4)))) "Dependencies should be invalid, as module 449080006 depends on a module that does not exist")))
+
+(deftest test-member-field-active
+  (let [{:keys [release-path db-path]} *paths*
+        items (for [[referencedComponentId mapTarget active]
+                    [[24700007 "A01" true]
+                     [80146002 "A01" false]
+                     [22298006 "A01" true]
+                     [22298006 "A01" false]
+                     [73211009 "B01" true]]]
+                (gen/generate (rf2/gen-simple-map-refset {:refsetId 900000000000497000 :referencedComponentId referencedComponentId
+                                                          :mapTarget mapTarget :active active :fields []})))]
+    (write-components release-path "der2_sRefset_SimpleMapSnapshot_INT_20230131.txt" items)
+    (write-components release-path "der2_cRefset_LanguageSnapshot-en-GB_GB1000000_20180401.txt"
+                      [(gen/generate (rf2/gen-language-refset {:refsetId 999001261000000100 :active true :fields []}))])
+    (hermes/import-snomed (str db-path) [(str release-path)])
+    (hermes/compact (str db-path))
+    (hermes/index (str db-path))
+    (with-open [svc (hermes/open (str db-path))]
+      (is (= #{24700007 80146002 22298006} (hermes/member-field svc 900000000000497000 "mapTarget" "A01")))
+      (is (= #{24700007 22298006} (hermes/member-field svc 900000000000497000 "mapTarget" "A01" {:active true})))
+      (is (= #{80146002 22298006} (hermes/member-field svc 900000000000497000 "mapTarget" "A01" {:active false})))
+      (is (= #{24700007 80146002 22298006} (hermes/member-field-prefix svc 900000000000497000 "mapTarget" "A")))
+      (is (= #{24700007 22298006} (hermes/member-field-prefix svc 900000000000497000 "mapTarget" "A" {:active true})))
+      (is (= #{80146002 22298006} (hermes/member-field-prefix svc 900000000000497000 "mapTarget" "A" {:active false})))
+      (is (= #{24700007 80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*")))
+      (is (= #{24700007 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active true})))
+      (is (= #{80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active false}))))))
 
 (comment
   (run-tests)

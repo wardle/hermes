@@ -89,6 +89,7 @@
 (s/def ::render-opts (s/merge ::scg/render-opts (s/keys :opt-un [::language-refset-ids])))
 
 (s/def ::expand boolean?)
+(s/def ::active boolean?)
 
 (s/def ::fmt #{:map-id-syn :vec-id-syn :str-id-syn :syn :id})
 (s/def ::key-fmt ::fmt)
@@ -395,49 +396,70 @@
   (store/installed-reference-sets (.-store svc)))
 
 (s/fdef member-field
-  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :s ::non-blank-string))
+  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :s ::non-blank-string
+               :opts (s/? (s/nilable (s/keys :opt-un [::active])))))
 (defn member-field
   "Returns a set of referenced component identifiers that are members of the
   given reference set with a matching value 's' for the 'field' specified.
+  Both active and inactive reference set items match, unless `opts` has:
+  - `:active` : true for active items only, false for inactive items only.
   For example, to perform a reverse map from ICD-10:
   ```
   (member-field svc 447562003 \"mapTarget\" \"G35\")
+  (member-field svc 447562003 \"mapTarget\" \"G35\" {:active true})
   ```"
-  [^Svc svc refset-id field s]
-  (members/search (.-memberSearcher svc)
-                  (members/q-and
-                   [(members/q-refset-id refset-id) (members/q-term field s)])))
+  ([svc refset-id field s]
+   (member-field svc refset-id field s {}))
+  ([^Svc svc refset-id field s {:keys [active]}]
+   (members/search (.-memberSearcher svc)
+                   (members/q-and
+                    (cond-> [(members/q-refset-id refset-id) (members/q-term field s)]
+                      (some? active) (conj (members/q-field-boolean "active" active)))))))
 
 (s/fdef member-field-prefix
-  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :prefix ::non-blank-string))
+  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :prefix ::non-blank-string
+               :opts (s/? (s/nilable (s/keys :opt-un [::active])))))
 (defn member-field-prefix
   "Return a set of referenced component identifiers that are members of the
   given reference set with a matching 'prefix' for the 'field' specified.
+  Both active and inactive reference set items match, unless `opts` has:
+  - `:active` : true for active items only, false for inactive items only.
   Example:
   ```
       (member-field-prefix svc 447562003 \"mapTarget\" \"G3\")
+      (member-field-prefix svc 447562003 \"mapTarget\" \"G3\" {:active true})
   ```"
-  [^Svc svc refset-id field prefix]
-  (members/search (.-memberSearcher svc)
-                  (members/q-and
-                   [(members/q-refset-id refset-id) (members/q-prefix field prefix)])))
+  ([svc refset-id field prefix]
+   (member-field-prefix svc refset-id field prefix {}))
+  ([^Svc svc refset-id field prefix {:keys [active]}]
+   (members/search (.-memberSearcher svc)
+                   (members/q-and
+                    (cond-> [(members/q-refset-id refset-id) (members/q-prefix field prefix)]
+                      (some? active) (conj (members/q-field-boolean "active" active)))))))
 
 (s/fdef member-field-wildcard
-  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :s ::non-blank-string))
+  :args (s/cat :svc ::svc :refset-id int? :field ::non-blank-string :s ::non-blank-string
+               :opts (s/? (s/nilable (s/keys :opt-un [::active])))))
 (defn member-field-wildcard
   "Return a set of referenced component identifiers that are members of the
   given reference set with a matching wildcard 'value' for the 'field'
   specified. Supported wildcards are *, which matches any character sequence
   (including the empty one), and ?, which matches any single character. '\\' is
   the escape character.
+  Both active and inactive reference set items match, unless `opts` has:
+  - `:active` : true for active items only, false for inactive items only.
   Example:
   ```
       (member-field-wildcard svc 447562003 \"mapTarget\" \"G3?\")
+      (member-field-wildcard svc 447562003 \"mapTarget\" \"G3?\" {:active true})
   ```"
-  [^Svc svc refset-id field s]
-  (members/search (.-memberSearcher svc)
-                  (members/q-and [(members/q-refset-id refset-id)
-                                  (members/q-wildcard field s)])))
+  ([svc refset-id field s]
+   (member-field-wildcard svc refset-id field s {}))
+  ([^Svc svc refset-id field s {:keys [active]}]
+   (members/search (.-memberSearcher svc)
+                   (members/q-and
+                    (cond-> [(members/q-refset-id refset-id) (members/q-wildcard field s)]
+                      (some? active) (conj (members/q-field-boolean "active" active)))))))
 
 (s/fdef reverse-map
   :args (s/cat :svc ::svc :refset-id int? :code ::non-blank-string))
@@ -452,7 +474,7 @@
   behaviour of an older implementation and should be regarded as semi-deprecated.
   For more control, use [[member-field]]."
   [^Svc svc refset-id code]
-  (->> (member-field svc refset-id "mapTarget" code)
+  (->> (member-field svc refset-id "mapTarget" code {:active true})
        (mapcat #(store/component-refset-items (.-store svc) % refset-id))
        (filter #(= (:mapTarget %) code))))
 
@@ -469,7 +491,7 @@
   behaviour of an older implementation and should be regarded as semi-deprecated.
   For more control, use [[member-field-prefix]]."
   [^Svc svc refset-id prefix]
-  (->> (member-field-prefix svc refset-id "mapTarget" prefix)
+  (->> (member-field-prefix svc refset-id "mapTarget" prefix {:active true})
        (mapcat #(store/component-refset-items (.-store svc) % refset-id))
        (filter #(.startsWith ^String (:mapTarget %) prefix))))
 
@@ -994,16 +1016,28 @@
         (mapcat (partial store/transitive-synonyms (.-store svc)) concept-ids)))))
 
 (s/fdef refset-members
-  :args (s/cat :svc ::svc :refset-ids (s/+ int?)))
+  :args (s/cat :svc ::svc :refset-ids (s/+ int?)
+               :opts (s/? (s/nilable (s/keys :opt-un [::active])))))
 (defn refset-members
   "Return a set of identifiers for the members of the given refset(s).
+  Both active and inactive reference set items match, unless the refset
+  identifiers are followed by a map of options with:
+  - `:active` : true for active items only, false for inactive items only.
+  For example:
+  ```
+  (refset-members svc 991411000000109)
+  (refset-members svc 991411000000109 {:active true})
+  (refset-members svc 991411000000109 447562003 {:active true})
+  ```
 
   Parameters:
   - refset-id  - SNOMED identifier representing the reference set."
   [^Svc svc refset-id & more]
-  (members/search (.-memberSearcher svc)
-                  (if more (members/q-refset-ids (into #{refset-id} more))
-                      (members/q-refset-id refset-id))))
+  (let [[refset-ids [{:keys [active]}]] (split-with int? (cons refset-id more))]
+    (members/search (.-memberSearcher svc)
+                    (members/q-and
+                     (cond-> [(members/q-refset-ids refset-ids)]
+                       (some? active) (conj (members/q-field-boolean "active" active)))))))
 
 (s/fdef map-into
   :args (s/cat :svc ::svc
