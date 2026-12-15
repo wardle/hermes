@@ -80,20 +80,6 @@
   (lmdb/with-txn [txn store :core]
     (lmdb/source-association-referenced-components* store txn component-id refset-id)))
 
-(defn all-parents*
-  "Returns all parent concepts for the concept(s), including that concept or
-  those concepts, by design. Uses an existing core read transaction."
-  [store txn concept-id-or-ids type-id]
-  (loop [work (if (number? concept-id-or-ids) #{concept-id-or-ids} (set concept-id-or-ids))
-         result (transient #{})]
-    (if-not (seq work)
-      (persistent! result)
-      (let [id (first work)
-            done-already? (contains? result id)
-            parent-ids (if done-already? () (map last (lmdb/raw-parent-relationships* store txn id type-id)))]
-        (recur (apply conj (rest work) parent-ids)
-               (conj! result id))))))
-
 (defn all-parents
   "Returns all parent concepts for the concept(s), including that concept or
   those concepts, by design.
@@ -105,7 +91,7 @@
    (all-parents store concept-id-or-ids snomed/IsA))
   ([^LmdbStore store concept-id-or-ids type-id]
    (lmdb/with-txn [txn store :core]
-     (all-parents* store txn concept-id-or-ids type-id))))
+     (lmdb/all-parents* store txn concept-id-or-ids type-id))))
 
 (defn parent-relationships*
   "Returns a map of the parent relationships using an existing core read
@@ -155,13 +141,13 @@
         (reduce (fn [acc [_source-id type-id _group target-id]]
                   (update acc type-id conj target-id)) {})
         (reduce-kv (fn [acc k v]
-                     (assoc acc k (all-parents* store txn v snomed/IsA))) {})))
+                     (assoc acc k (lmdb/all-parents* store txn v snomed/IsA))) {})))
   ([store txn concept-id type-id]
    (->> (lmdb/raw-parent-relationships* store txn concept-id type-id)
         (reduce (fn [acc [_source-id type-id _group target-id]]
                   (update acc type-id conj target-id)) {})
         (reduce-kv (fn [acc k v]
-                     (assoc acc k (all-parents* store txn v snomed/IsA))) {}))))
+                     (assoc acc k (lmdb/all-parents* store txn v snomed/IsA))) {}))))
 
 (defn parent-relationships-expanded
   "Returns a map of the parent relationships, with each value a set of
@@ -213,18 +199,6 @@
     (->> (lmdb/raw-child-relationships* store txn concept-id type-concept-id)
          (reduce (fn [acc v] (conj acc (v 3))) #{}))))
 
-(defn paths-to-root*
-  "Return paths from concept to root using an existing core read transaction.
-  See [[paths-to-root]]."
-  [store txn concept-id]
-  (loop [parent-ids (map last (lmdb/raw-parent-relationships* store txn concept-id snomed/IsA))
-         results []]
-    (let [parent (first parent-ids)]
-      (if-not parent
-        (if (seq results) (map #(conj % concept-id) results) (list (list concept-id)))
-        (recur (rest parent-ids)
-               (into results (paths-to-root* store txn parent)))))))
-
 (defn paths-to-root
   "Return a sequence of paths from the concept to root node.
   Each path is a sequence of identifiers, starting with the concept itself
@@ -242,21 +216,7 @@
   ```"
   [^LmdbStore store concept-id]
   (lmdb/with-txn [txn store :core]
-    (paths-to-root* store txn concept-id)))
-
-(defn all-children*
-  "Returns all child concepts using an existing core read transaction.
-  See [[all-children]]."
-  [store txn concept-id type-id]
-  (loop [work #{concept-id}
-         result #{}]
-    (if-not (seq work)
-      result
-      (let [id (first work)
-            done-already? (contains? result id)
-            children (if done-already? () (map last (lmdb/raw-child-relationships* store txn id type-id)))]
-        (recur (apply conj (rest work) children)
-               (conj result id))))))
+    (lmdb/paths-to-root* store txn concept-id snomed/IsA)))
 
 (defn all-children
   "Returns all child concepts for the concept.
@@ -271,7 +231,7 @@
   ([store concept-id] (all-children store concept-id snomed/IsA))
   ([^LmdbStore store concept-id type-id]
    (lmdb/with-txn [txn store :core]
-     (all-children* store txn concept-id type-id))))
+     (lmdb/all-children* store txn concept-id type-id))))
 
 (defn properties-by-group*
   "Returns a concept's properties grouped by group-id, using an existing core
@@ -301,7 +261,7 @@
   closure, using an existing core read transaction."
   [store txn concept-id]
   (update-vals (properties-by-group* store txn concept-id)
-               (fn [group] (update-vals group #(all-parents* store txn % snomed/IsA)))))
+               (fn [group] (update-vals group #(lmdb/all-parents* store txn % snomed/IsA)))))
 
 (defn properties-by-group-expanded
   [^LmdbStore store concept-id]
@@ -385,7 +345,7 @@
   (lmdb/with-txn [txn store :core]
     (set/difference                                         ;; remove all parents of the concepts from the set
      (set concept-ids)
-     (into #{} (mapcat #(disj (all-parents* store txn % snomed/IsA) %)) concept-ids))))
+     (into #{} (mapcat #(disj (lmdb/all-parents* store txn % snomed/IsA) %)) concept-ids))))
 
 (defn top-leaves
   "Returns the subset of the specified `concept-ids` such that no member of the
@@ -410,7 +370,7 @@
   (lmdb/with-txn [txn store :core]
     (set/difference                                         ;; remove all children of the concepts from the set
      (set concept-ids)
-     (into #{} (mapcat #(disj (all-children* store txn % snomed/IsA) %)) concept-ids))))
+     (into #{} (mapcat #(disj (lmdb/all-children* store txn % snomed/IsA) %)) concept-ids))))
 
 (defn transitive-synonyms
   "Returns all synonyms of the specified concept, including those of its
@@ -418,7 +378,7 @@
   ([store concept-id] (transitive-synonyms store concept-id {}))
   ([^LmdbStore store concept-id {:keys [include-inactive?]}]
    (lmdb/with-txn [txn store :core]
-     (let [concepts (conj (all-children* store txn concept-id snomed/IsA) concept-id)
+     (let [concepts (conj (lmdb/all-children* store txn concept-id snomed/IsA) concept-id)
            ds (mapcat #(lmdb/concept-descriptions* store txn %) concepts)
            ds' (if include-inactive? ds (filter :active ds))]
        (filterv #(= snomed/Synonym (:typeId %)) ds')))))
@@ -643,7 +603,7 @@
   defined by refset-ids, or all association refsets if omitted."
   ([^LmdbStore st component-id]
    (lmdb/with-txn [txn st :core]
-     (source-historical* st txn component-id (all-children* st txn snomed/HistoricalAssociationReferenceSet snomed/IsA))))
+     (source-historical* st txn component-id (lmdb/all-children* st txn snomed/HistoricalAssociationReferenceSet snomed/IsA))))
   ([^LmdbStore st component-id refset-ids]
    (lmdb/with-txn [txn st :core]
      (source-historical* st txn component-id refset-ids))))
@@ -662,7 +622,7 @@
   MovedFrom are included, but this is configurable. "
   ([^LmdbStore st concept-ids]
    (lmdb/with-txn [core-txn st :core]
-     (let [refset-ids (disj (all-children* st core-txn snomed/HistoricalAssociationReferenceSet snomed/IsA)
+     (let [refset-ids (disj (lmdb/all-children* st core-txn snomed/HistoricalAssociationReferenceSet snomed/IsA)
                             snomed/MovedToReferenceSet snomed/MovedFromReferenceSet)]
        (lmdb/with-txn [refsets-txn st :refsets]
          (let [future-ids (into []
@@ -795,11 +755,13 @@
 
 (defmulti is-a? (fn [_store x _parent-id] (class x)))
 
-(defmethod is-a? Long [store concept-id parent-id]
-  (contains? (all-parents store concept-id) parent-id))
+(defmethod is-a? Long [^LmdbStore store concept-id parent-id]
+  (lmdb/with-txn [txn store :core]
+    (lmdb/has-parent?* store txn concept-id parent-id snomed/IsA)))
 
-(defmethod is-a? Concept [store {concept-id :id} parent-id]
-  (contains? (all-parents store concept-id) parent-id))
+(defmethod is-a? Concept [^LmdbStore store {concept-id :id} parent-id]
+  (lmdb/with-txn [txn store :core]
+    (lmdb/has-parent?* store txn concept-id parent-id snomed/IsA)))
 
 (defmethod is-a? ExtendedConcept [_ ec parent-id]
   (contains? (get-in ec [:parentRelationships snomed/IsA]) parent-id))

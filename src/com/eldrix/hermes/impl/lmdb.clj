@@ -33,7 +33,7 @@
            (java.nio.charset StandardCharsets)
            (java.time LocalDate)
            (com.eldrix.hermes.snomed Concept Description Relationship ConcreteValue)
-           (java.util UUID)
+           (java.util ArrayDeque UUID)
            (java.io Closeable File)
            (java.nio.file Files Path CopyOption OpenOption StandardCopyOption StandardOpenOption)))
 
@@ -694,6 +694,111 @@
                       [concept-id type-id 0 0]
                       [concept-id type-id -1 -1]
                       (fn [^ByteBuf b] (vector (.readLong b) (.readLong b) (.readLong b) (.readLong b))))))
+
+(defn transitive-closure*
+  "Returns a set of `id-or-ids` and every identifier reachable from them
+  through relationships of type `type-id` in `dbi`, a relationship index with
+  keys of four identifiers: from, type, group and to. `id-or-ids` is an
+  identifier or a collection of identifiers. Requires an open read
+  transaction."
+  [^Dbi dbi ^Txn txn id-or-ids ^long type-id]
+  (let [kb (.directBuffer PooledByteBufAllocator/DEFAULT 32)
+        work (ArrayDeque.)]                                 ;; identifiers still to scan, as the cursor can scan only one at a time
+    (try
+      (if (number? id-or-ids) (.push work id-or-ids) (run! #(.push work %) id-or-ids))
+      (with-cursor [cursor dbi txn]
+        (loop [result (transient #{})]
+          (if-let [id (.poll work)]
+            (if (contains? result id)
+              (recur result)
+              (let [id' (long id)]
+                (doto kb .clear (.writeLong id') (.writeLong type-id) (.writeLong 0) (.writeLong 0))
+                (loop [continue? (.get cursor kb GetOp/MDB_SET_RANGE)]
+                  (when continue?
+                    (let [^ByteBuf k (.key cursor)]
+                      (when (and (= id' (.getLong k 0)) (= type-id (.getLong k 8)))
+                        (.push work (.getLong k 24))
+                        (recur (.next cursor))))))
+                (recur (conj! result id))))
+            (persistent! result))))
+      (finally (.release kb)))))
+
+(defn all-parents*
+  "Returns a set of `concept-id-or-ids` and all of their ancestors through
+  relationships of type `type-id`, using an existing core read transaction.
+  `concept-id-or-ids` is a concept identifier or a collection of them."
+  [^LmdbStore store ^Txn txn concept-id-or-ids ^long type-id]
+  (transitive-closure* (.-conceptParentRelationships store) txn concept-id-or-ids type-id))
+
+(defn all-children*
+  "Returns a set of `concept-id` and all of its descendants through
+  relationships of type `type-id`, using an existing core read transaction."
+  [^LmdbStore store ^Txn txn concept-id ^long type-id]
+  (transitive-closure* (.-conceptChildRelationships store) txn concept-id type-id))
+
+(defn has-parent?*
+  "Is `parent-id` either `concept-id` itself or one of its ancestors through
+  relationships of type `type-id`? Uses an existing core read transaction."
+  [^LmdbStore store ^Txn txn concept-id parent-id type-id]
+  (let [parent-id (long parent-id)
+        type-id (long type-id)]
+    (or (= parent-id (long concept-id))
+        (let [kb (.directBuffer PooledByteBufAllocator/DEFAULT 32)
+              work (ArrayDeque.)]                           ;; identifiers still to scan, as the cursor can scan only one at a time
+          (try
+            (.push work concept-id)
+            (with-cursor [cursor (.-conceptParentRelationships store) txn]
+              (loop [seen (transient #{})]
+                (if-let [id (.poll work)]
+                  (if (contains? seen id)
+                    (recur seen)
+                    (let [id' (long id)]
+                      (doto kb .clear (.writeLong id') (.writeLong type-id) (.writeLong 0) (.writeLong 0))
+                      (or (loop [continue? (.get cursor kb GetOp/MDB_SET_RANGE)]
+                            (when continue?
+                              (let [^ByteBuf k (.key cursor)]
+                                (when (and (= id' (.getLong k 0)) (= type-id (.getLong k 8)))
+                                  (let [destination-id (.getLong k 24)]
+                                    (or (= destination-id parent-id)
+                                        (do (.push work destination-id)
+                                            (recur (.next cursor)))))))))
+                          (recur (conj! seen id)))))
+                  false)))
+            (finally (.release kb)))))))
+
+(defn scan-paths-to-root
+  "Returns a vector of paths from `concept-id` through relationships of type
+  `type-id`, each a list of identifiers starting with `concept-id` and ending
+  with an identifier that has no such relationship. Seeks `cursor`, a cursor
+  on the parent relationships index, with the key buffer `kb`."
+  [^Cursor cursor ^ByteBuf kb ^long concept-id ^long type-id]
+  (doto kb .clear (.writeLong concept-id) (.writeLong type-id) (.writeLong 0) (.writeLong 0))
+  (let [parent-ids (loop [parent-ids (transient [])        ;; read every parent before following any, as each recursive call moves the cursor
+                          continue? (.get cursor kb GetOp/MDB_SET_RANGE)]
+                     (if-not continue?
+                       (persistent! parent-ids)
+                       (let [^ByteBuf k (.key cursor)]
+                         (if (and (= concept-id (.getLong k 0)) (= type-id (.getLong k 8)))
+                           (recur (conj! parent-ids (.getLong k 24)) (.next cursor))
+                           (persistent! parent-ids)))))]
+    (if (empty? parent-ids)
+      [(list concept-id)]
+      (into []
+            (comp (mapcat #(scan-paths-to-root cursor kb % type-id))
+                  (map #(conj % concept-id)))
+            parent-ids))))
+
+(defn paths-to-root*
+  "Returns a vector of paths from `concept-id` through relationships of type
+  `type-id`, each a list of identifiers starting with `concept-id` and ending
+  with an identifier that has no such relationship. Uses an existing core
+  read transaction."
+  [^LmdbStore store ^Txn txn concept-id ^long type-id]
+  (let [kb (.directBuffer PooledByteBufAllocator/DEFAULT 32)]
+    (try
+      (with-cursor [cursor (.-conceptParentRelationships store) txn]
+        (scan-paths-to-root cursor kb concept-id type-id))
+      (finally (.release kb)))))
 
 (defn component-refset-items*
   "Get refset items for a component using existing transactions."

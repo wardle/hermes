@@ -65,7 +65,17 @@
       (testing "Concept relationships"
         (is (every? true? (map #(= % (store/relationship st (:id %))) relationships)))
         (is (every? true? (map #(store/is-a? st % (:id root-concept)) concepts)))
-        (is (= (set (map :id concepts)) (store/all-children st (:id root-concept))))))))
+        (is (= (set (map :id concepts)) (store/all-children st (:id root-concept)))))
+      (testing "Hierarchy traversal"                        ;; each generated concept has at most one parent
+        (let [concept-ids (map :id concepts)
+              parent-id (into {} (map (juxt :sourceId :destinationId)) relationships)
+              path-to-root (into {} (map (fn [id] [id (take-while some? (iterate parent-id id))])) concept-ids)
+              descendant-ids (fn [id] (set (filter #(some #{id} (path-to-root %)) concept-ids)))]
+          (is (every? #(= (set (path-to-root %)) (store/all-parents st %)) concept-ids))
+          (is (every? #(= [(path-to-root %)] (store/paths-to-root st %)) concept-ids))
+          (is (every? #(= (descendant-ids %) (store/all-children st %)) concept-ids))
+          (is (every? (fn [id] (every? #(store/is-a? st id %) (path-to-root id))) concept-ids))
+          (is (not-any? #(store/is-a? st (:id root-concept) %) (next concept-ids))))))))
 
 (deftest write-relationships
   ;; 3229461000000123	20210512	1	999000011000000103	1089261000000101	213345000	0	116680003	900000000000011006	900000000000451002
@@ -151,7 +161,16 @@
           (is (contains? all-parents1 138875005))           ;; it is a SNOMED CT concept
           (is (set/subset? all-parents2 all-parents1))
           (is (= (set/union all-parents1 all-parents3) all-parents4))
-          (is (= all-parents1 all-parents5)))
+          (is (= all-parents1 all-parents5))
+          (let [paths (store/paths-to-root store 24700007)]
+            (is (apply distinct? paths))
+            (is (every? #(= 24700007 (first %)) paths))
+            (is (every? #(= snomed/Root (last %)) paths))
+            (is (every? (fn [path]
+                          (every? (fn [[child-id parent-id]] (some #{parent-id} (store/proximal-parent-ids store child-id)))
+                                  (partition 2 1 path)))
+                        paths))
+            (is (= all-parents1 (set (apply concat paths))))))
         (is (store/is-a? store 24700007 6118003))
         (is (store/is-a? store 24700007 138875005))
         (is (store/is-a? store 24700007 24700007))
