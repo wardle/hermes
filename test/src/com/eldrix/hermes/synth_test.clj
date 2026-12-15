@@ -253,7 +253,7 @@
       (is (= #{6118003 73211009 22298006} (hermes/refset-members svc 991411000000109 {:active false})))
       (is (= #{64572001 22298006 (:referencedComponentId language-item)}
              (hermes/refset-members svc 991411000000109 999001261000000100 {:active true})))
-      (is (= #{64572001 6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109}))))
+      (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109}))))
       (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active true}))))
       (is (= #{6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active false})))))))
 

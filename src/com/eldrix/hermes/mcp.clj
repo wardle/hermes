@@ -187,7 +187,7 @@
   (vec (hermes/with-historical svc (->coll concept_id))))
 
 (defn- tool-refset-members [svc {:keys [refset_id active]}]
-  (vec (hermes/refset-members svc refset_id (when (some? active) {:active active}))))
+  (vec (hermes/refset-members svc refset_id {:active (not (false? active))})))
 
 (defn- tool-render-expression [svc {:keys [expression accept_language]}]
   (hermes/render-expression svc expression accept_language))
@@ -375,10 +375,10 @@
                   :required   ["concept_id"]}
     :handler     tool-with-historical}
    {:name        "refset_members"
-    :description "List the component identifiers referenced by the items of a reference set. Both active and inactive items match unless 'active' is given."
+    :description "List the component identifiers referenced by the items of a reference set. Only active items match unless 'active' is false."
     :inputSchema {:type       "object"
                   :properties {:refset_id {:type "integer" :description "Reference set identifier"}
-                               :active    {:type "boolean" :description "true for active items only, false for inactive items only (default: both)"}}
+                               :active    {:type "boolean" :description "true for active items only, false for inactive items only (default true)"}}
                   :required   ["refset_id"]}
     :handler     tool-refset-members}
    {:name        "server_info"
