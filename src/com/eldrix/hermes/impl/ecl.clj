@@ -1021,10 +1021,10 @@
         conjunction-attribute-set (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx base-query %))
         disjunction-attribute-set (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx base-query %))]
     (cond
-      (and conjunction-attribute-set subattribute-set)
+      (and subattribute-set (seq conjunction-attribute-set))
       (search/q-and (conj conjunction-attribute-set subattribute-set))
 
-      (and subattribute-set disjunction-attribute-set)
+      (and subattribute-set (seq disjunction-attribute-set))
       (search/q-or (conj disjunction-attribute-set subattribute-set))
 
       :else
