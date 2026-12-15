@@ -357,7 +357,7 @@
   "Each Read CTV3 code has a direct one-to-one map to a SNOMED identifier."
   [{svc :com.eldrix/hermes} {:info.read/keys [ctv3]}]
   {::pco/output [:info.snomed.Concept/id]}
-  {:info.snomed.Concept/id (first (hermes/member-field svc 900000000000497000 "mapTarget" ctv3))})
+  {:info.snomed.Concept/id (first (hermes/member-field svc 900000000000497000 "mapTarget" ctv3 {:active true}))})
 
 (pco/defresolver concept-readctv3
   "Each Read CTV3 code has a direct one-to-one map to a SNOMED identifier."

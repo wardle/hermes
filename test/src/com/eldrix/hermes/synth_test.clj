@@ -9,6 +9,7 @@
             [clojure.tools.logging.readable :as log]
             [com.eldrix.hermes.core :as hermes]
             [com.eldrix.hermes.gen :as hgen]
+            [com.eldrix.hermes.graph :as graph]
             [com.eldrix.hermes.impl.search :as search]
             [com.eldrix.hermes.impl.store :as store]
             [com.eldrix.hermes.importer :as importer]
@@ -194,7 +195,8 @@
                      [80146002 "A01" false]
                      [22298006 "A01" true]
                      [22298006 "A01" false]
-                     [73211009 "B01" true]]]
+                     [73211009 "B01" true]
+                     [80146002 "C01" false]]]
                 (gen/generate (rf2/gen-simple-map-refset {:refsetId 900000000000497000 :referencedComponentId referencedComponentId
                                                           :mapTarget mapTarget :active active :fields []})))]
     (write-components release-path "der2_sRefset_SimpleMapSnapshot_INT_20230131.txt" items)
@@ -212,7 +214,10 @@
       (is (= #{80146002 22298006} (hermes/member-field-prefix svc 900000000000497000 "mapTarget" "A" {:active false})))
       (is (= #{24700007 80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*")))
       (is (= #{24700007 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active true})))
-      (is (= #{80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active false}))))))
+      (is (= #{80146002 22298006} (hermes/member-field-wildcard svc 900000000000497000 "mapTarget" "A0*" {:active false})))
+      (is (= {:info.snomed.Concept/id 73211009} (graph/readctv3-concept {:com.eldrix/hermes svc} {:info.read/ctv3 "B01"})))
+      (is (= {:info.snomed.Concept/id nil} (graph/readctv3-concept {:com.eldrix/hermes svc} {:info.read/ctv3 "C01"}))
+          "A Read CTV3 code with only an inactive map item has no concept"))))
 
 (deftest test-map-into-refset
   (let [{:keys [release-path db-path]} *paths*
