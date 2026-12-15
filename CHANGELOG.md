@@ -4,6 +4,8 @@ This log documents significant changes for each release.
 
 ## Not yet released
 
+## [1.4.1651] - 2026-12-15
+
 * Fix import of the UK edition 43.2.0: tolerate a missing trailing `guideURL` column in MRCM domain reference set rows where that value is empty
 * Import errors now report the file, its column headings and the offending row when a release file row cannot be parsed
 * `member-field`, `member-field-prefix` and `member-field-wildcard` take an optional options map, and `refset-members` takes one after its reference set identifiers; `{:active true}` matches only active reference set items, `{:active false}` only inactive items. Without it, both match, as before. The MCP `refset_members` tool takes an optional `active` input, which defaults to true: it now returns only components with an active item unless `active` is false, which returns only those with an inactive item
