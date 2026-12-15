@@ -382,7 +382,14 @@
    ;; [0..0] cardinality with != (requires universal quantification, from snomed.org/ecl section 6.5)
    {:ecl "< 404684003 |Clinical finding| : [0..0] 116676008 |Associated morphology| != << 26036001 |Obstruction|" :error :not-supported}
    ;; alt identifiers (from snomed.org/ecl section 6.1)
-   {:ecl "LOINC#54486-6" :error :not-supported}])
+   {:ecl "LOINC#54486-6" :error :not-supported}
+   ;; member filter without memberOf — there are no members to filter
+   {:ecl "( ^ 900000000000527005 |SAME AS association reference set| OR ^ 900000000000526001 |REPLACED BY association reference set| ) {{ M effectiveTime >= \"20250101\" }}" :error :invalid-value}
+   ;; memberOf on a reference set whose members are descriptions (from snomed.org/ecl section 6.1)
+   {:ecl "^ 900000000000509007 |US English|" :error :not-supported}
+   ;; conjunction and disjunction in a refinement need brackets (from snomed.org/ecl section 6.4)
+   {:ecl "< 404684003 : 363698007 = << 39057004 AND 116676008 = << 415582006 OR 42752001 = << 445238008" :error :syntax-error}
+   {:ecl "< 404684003 : 363698007 = << 39057004 OR 116676008 = << 415582006 AND 42752001 = << 445238008" :error :syntax-error}])
 
 (deftest ^:live test-ecl-errors
   (doseq [{exp-error :error, exp-reason :reason, exp-s :s, :keys [ecl]} ecl-error-cases]

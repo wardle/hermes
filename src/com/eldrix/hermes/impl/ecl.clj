@@ -1194,9 +1194,26 @@
       (zx/xml1-> loc :eclAttributeGroup #(parse-ecl-attribute-group ctx base-query %))
       (zx/xml1-> loc :eclRefinement #(parse-ecl-refinement ctx base-query %))))
 
+(defn mixed-connectives?
+  "Does the eclRefinement at `loc` join its sub-refinements with one
+  connective while an unbracketed attribute set among them uses the other,
+  as in `a = b AND c = d OR e = f`?"
+  [loc]
+  (let [conjunction? (zx/xml1-> loc :conjunctionRefinementSet)
+        disjunction? (zx/xml1-> loc :disjunctionRefinementSet)
+        attribute-sets (concat (zx/xml-> loc :subRefinement :eclAttributeSet)
+                               (zx/xml-> loc :conjunctionRefinementSet :subRefinement :eclAttributeSet)
+                               (zx/xml-> loc :disjunctionRefinementSet :subRefinement :eclAttributeSet))]
+    (boolean
+     (or (and conjunction? (some #(zx/xml1-> % :disjunctionAttributeSet) attribute-sets))
+         (and disjunction? (some #(zx/xml1-> % :conjunctionAttributeSet) attribute-sets))))))
+
 (defn parse-ecl-refinement
   "subRefinement ws [conjunctionRefinementSet / disjunctionRefinementSet]"
   [ctx base-query loc]
+  (when (mixed-connectives? loc)
+    (throw (ex-info "conjunction and disjunction in a refinement must be disambiguated with brackets"
+                    {:error :syntax-error, :s (zx/text loc)})))
   (let [sub-refinement (zx/xml1-> loc :subRefinement #(parse-sub-refinement ctx base-query %))
         conjunction-refinement-set (zx/xml-> loc :conjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx base-query %))
         disjunction-refinement-set (zx/xml-> loc :disjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx base-query %))]
@@ -1473,6 +1490,8 @@
   followed by a memberOf function, then the memberOf function is processed prior
   to the constraintOperator.\""
   [{:keys [store] :as ctx} loc]
+  (when (and (zx/xml1-> loc :memberFilterConstraint) (not (zx/xml1-> loc :memberOf)))
+    (throw (ex-info "member filter requires the memberOf function" {:error :invalid-value, :s (zx/text loc)})))
   (let [constraint-operator (zx/xml1-> loc :constraintOperator parse-constraint-operator)
         member-of (zx/xml1-> loc :memberOf #(parse-member-of ctx %))
         focus-concept (zx/xml1-> loc :eclFocusConcept parse-focus-concept)
@@ -1489,6 +1508,11 @@
                          ;; "^ *" = all concepts referenced by any reference set in the substrate
                          wildcard?
                          (search/q-memberOfInstalledReferenceSet store)
+
+                         ;; "^ languageRefsetId" — its members are descriptions, not concepts (ECL §6.1)
+                         (and (:conceptId focus-concept) (store/is-a? store (:conceptId focus-concept) snomed/LanguageTypeReferenceSet))
+                         (throw (ex-info "memberOf is not supported on a language reference set, as its members are descriptions"
+                                         {:error :not-supported, :s (zx/text loc)}))
 
                          ;; "^ conceptId {{ M mapTarget=\"J45.9\" }}" — memberOf with member filters
                          (seq member-filter-constraints)
