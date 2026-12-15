@@ -6,13 +6,14 @@ This log documents significant changes for each release.
 
 * Fix import of the UK edition 43.2.0: tolerate a missing trailing `guideURL` column in MRCM domain reference set rows where that value is empty
 * Import errors now report the file, its column headings and the offending row when a release file row cannot be parsed
-* `member-field`, `member-field-prefix` and `member-field-wildcard` take an optional options map, and `refset-members` takes one after its reference set identifiers; `{:active true}` matches only active reference set items, `{:active false}` only inactive items. Without it, both match, as before. The MCP `refset_members` tool takes the same choice as an optional `active` input
+* `member-field`, `member-field-prefix` and `member-field-wildcard` take an optional options map, and `refset-members` takes one after its reference set identifiers; `{:active true}` matches only active reference set items, `{:active false}` only inactive items. Without it, both match, as before. The MCP `refset_members` tool takes an optional `active` input, which defaults to true: it now returns only components with an active item unless `active` is false, which returns only those with an inactive item
 * Fix `map-into` and `map-concept-into` with a reference set identifier as the target: only components with an active item in that reference set are targets. A component whose items were all inactive was a target, so a concept could map to one no longer in the reference set, hiding an ancestor that is. Also fixes the HTTP `/v1/snomed/concepts/:concept-id/map/:refset-id` endpoint and the MCP `map_to` and `map_into` tools
 * Fix the graph resolver from a Read CTV3 code to a concept: only an active map item resolves. A code whose only map item was inactive resolved to that item's concept
 * `compact` now rewrites each database in key order so that every page is filled, rather than copying pages as import left them, which in most databases were only 57–71% full. On the UK edition the compacted store is 27% smaller (3.96 GB rather than 5.46 GB). Run `compact` again to shrink an existing database
 * On Windows, a new database no longer takes 10 GB of disk whatever it holds: its files are created as sparse files, so only the pages written are allocated. LMDB sets each file to its full 5 GB map size on Windows, which NTFS otherwise allocates in full. Files that already exist are not converted
 * Fix opening a database leaving files open when it fails part way, for example when the disk is full or a database from an older version is opened
 * Tests now run on Windows as well as Linux
+* Upgrade Pedestal to 1.0.0, which brings Jetty 12.0.36, and netty-buffer to 4.1.142.Final, for security fixes in Jetty and Netty
 
 ## [1.4.1629] - 2026-09-01
 
