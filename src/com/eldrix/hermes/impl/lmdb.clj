@@ -103,30 +103,39 @@
           ^Env core-env (-> (Env/create ByteBufProxy/PROXY_NETTY)
                             (.setMapSize map-size) (.setMaxDbs 9)
                             (.open core-f (into-array EnvFlags (if read-only? ro-env-flags rw-env-flags))))
-          ^Env refsets-env (-> (Env/create ByteBufProxy/PROXY_NETTY)
-                               (.setMapSize map-size) (.setMaxDbs 2)
-                               (.open refsets-f (into-array EnvFlags (if read-only? ro-env-flags rw-env-flags))))
-          base-flags (make-dbi-flags read-only?)
-          ;; core env
-          concepts (.openDbi core-env "c" base-flags)
-          conceptDescriptions (.openDbi core-env "d" base-flags)
-          relationships (.openDbi core-env "r" base-flags)
-          concreteValues (.openDbi core-env "cv" base-flags)
-          descriptionConcept (.openDbi core-env "dc" base-flags)
-          conceptParentRelationships (.openDbi core-env "cpr" base-flags)
-          conceptChildRelationships (.openDbi core-env "ccr" base-flags)
-          componentRefsets (.openDbi core-env "cr" base-flags)
-          associations (.openDbi core-env "a" base-flags)
-          ;; refsets env
-          refsetItems (.openDbi refsets-env "rs" base-flags)
-          refsetFieldNames (.openDbi refsets-env "rs-n" base-flags)]
-      (->LmdbStore root-path
-                   core-env
-                   concepts conceptDescriptions relationships concreteValues
-                   descriptionConcept conceptParentRelationships
-                   conceptChildRelationships componentRefsets associations
-                   refsets-env
-                   refsetItems refsetFieldNames))))
+          ^Env refsets-env (try
+                             (-> (Env/create ByteBufProxy/PROXY_NETTY)
+                                 (.setMapSize map-size) (.setMaxDbs 2)
+                                 (.open refsets-f (into-array EnvFlags (if read-only? ro-env-flags rw-env-flags))))
+                             (catch Throwable e
+                               (.close core-env)
+                               (throw e)))]
+      (try
+        (let [base-flags (make-dbi-flags read-only?)
+              ;; core env
+              concepts (.openDbi core-env "c" base-flags)
+              conceptDescriptions (.openDbi core-env "d" base-flags)
+              relationships (.openDbi core-env "r" base-flags)
+              concreteValues (.openDbi core-env "cv" base-flags)
+              descriptionConcept (.openDbi core-env "dc" base-flags)
+              conceptParentRelationships (.openDbi core-env "cpr" base-flags)
+              conceptChildRelationships (.openDbi core-env "ccr" base-flags)
+              componentRefsets (.openDbi core-env "cr" base-flags)
+              associations (.openDbi core-env "a" base-flags)
+              ;; refsets env
+              refsetItems (.openDbi refsets-env "rs" base-flags)
+              refsetFieldNames (.openDbi refsets-env "rs-n" base-flags)]
+          (->LmdbStore root-path
+                       core-env
+                       concepts conceptDescriptions relationships concreteValues
+                       descriptionConcept conceptParentRelationships
+                       conceptChildRelationships componentRefsets associations
+                       refsets-env
+                       refsetItems refsetFieldNames))
+        (catch Throwable e
+          (.close core-env)
+          (.close refsets-env)
+          (throw e))))))
 
 (defn open-store
   (^Closeable []
