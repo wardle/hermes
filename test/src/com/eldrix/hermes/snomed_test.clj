@@ -17,7 +17,7 @@
 
 (deftest test-filenames
   (let [examples (slurp (io/resource "example-snomed-file-list.txt"))
-        parsed (map #(hash-map :filename % :data (snomed/parse-snomed-filename %)) (str/split examples #"\n"))]
+        parsed (map #(hash-map :filename % :data (snomed/parse-snomed-filename %)) (str/split-lines examples))]
     (doseq [f parsed]
       (is (some? (:data f)) (str "couldn't parse filename" f)))))
 
