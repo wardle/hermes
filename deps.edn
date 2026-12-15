@@ -13,7 +13,7 @@
   com.eldrix/trud                          {:mvn/version "1.0.119"}
   hato/hato                                {:mvn/version "1.0.0"}
   instaparse/instaparse                    {:mvn/version "1.5.0"}
-  io.netty/netty-buffer                    ^:antq/exclude {:mvn/version "4.1.128.Final"}
+  io.netty/netty-buffer                    ^:antq/exclude {:mvn/version "4.1.142.Final"}
   org.apache.lucene/lucene-core            ^:antq/exclude {:mvn/version "9.12.3"}
   org.apache.lucene/lucene-queries         ^:antq/exclude {:mvn/version "9.12.3"}
   org.apache.lucene/lucene-backward-codecs ^:antq/exclude {:mvn/version "9.12.3"}
@@ -32,17 +32,17 @@
                  org.clojure/data.json          {:mvn/version "2.5.2"}
                  expound/expound                {:mvn/version "0.9.0"}
                  ch.qos.logback/logback-classic {:mvn/version "1.5.32"}
-                 io.pedestal/pedestal.service   {:mvn/version "0.8.1"}
-                 io.pedestal/pedestal.jetty     {:mvn/version "0.8.1"}}
+                 io.pedestal/pedestal.service   {:mvn/version "1.0.0"}
+                 io.pedestal/pedestal.jetty     {:mvn/version "1.0.0"}}
    :main-opts   ["-m" "com.eldrix.hermes.cmd.core"]}
 
   :dev
   {:extra-paths ["cmd" "test/src" "test/resources"]
    :extra-deps  {org.clojure/tools.cli            {:mvn/version "1.4.256"}
                  ch.qos.logback/logback-classic   {:mvn/version "1.5.32"}
-                 io.pedestal/pedestal.service     {:mvn/version "0.8.1"}
-                 io.pedestal/pedestal.error       {:mvn/version "0.8.1"}
-                 io.pedestal/pedestal.jetty       {:mvn/version "0.8.1"}
+                 io.pedestal/pedestal.service     {:mvn/version "1.0.0"}
+                 io.pedestal/pedestal.error       {:mvn/version "1.0.0"}
+                 io.pedestal/pedestal.jetty       {:mvn/version "1.0.0"}
                  org.clojure/test.check           {:mvn/version "1.1.3"}
                  criterium/criterium              {:mvn/version "0.4.6"}
                  com.wsscode/pathom3              {:mvn/version "2025.01.16-alpha"}
@@ -63,8 +63,8 @@
                                                  :sha     "3f288f1f16d167723ad87cc35b1dfee3c1681e10"}
                  ch.qos.logback/logback-classic {:mvn/version "1.5.32"}
                  criterium/criterium            {:mvn/version "0.4.6"}
-                 io.pedestal/pedestal.jetty     {:mvn/version "0.8.1"}
-                 io.pedestal/pedestal.service   {:mvn/version "0.8.1"}
+                 io.pedestal/pedestal.jetty     {:mvn/version "1.0.0"}
+                 io.pedestal/pedestal.service   {:mvn/version "1.0.0"}
                  net.sourceforge.owlapi/owlapi-apibinding {:mvn/version "5.5.1"
                                                                         :exclusions  [net.sourceforge.owlapi/owlapi-rio
                                                                                       net.sourceforge.owlapi/owlapi-oboformat
