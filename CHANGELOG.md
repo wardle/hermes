@@ -14,6 +14,8 @@ This log documents significant changes for each release.
 * Fix opening a database leaving files open when it fails part way, for example when the disk is full or a database from an older version is opened
 * Tests now run on Windows as well as Linux
 * Upgrade Pedestal to 1.0.0, which brings Jetty 12.0.36, and netty-buffer to 4.1.142.Final, for security fixes in Jetty and Netty
+* Upgrade other dependencies, including Clojure 1.12.8, logback 1.6.8 and lmdbjava 0.9.4, which bundles LMDB 0.9.38 rather than 0.9.33. Existing databases open unchanged
+* The Lucene 10 build moves from Lucene 10.4.0 to 10.6.1. A search index written by Lucene 10.6.1 cannot be opened by Lucene 10.4.0, so a database built with this Lucene 10 build cannot be opened by an earlier one
 
 ## [1.4.1629] - 2026-09-01
 
