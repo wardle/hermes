@@ -2,8 +2,6 @@
 
 This log documents significant changes for each release.
 
-## Not yet released
-
 ## [1.4.1651] - 2026-12-15
 
 * Fix import of the UK edition 43.2.0: tolerate a missing trailing `guideURL` column in MRCM domain reference set rows where that value is empty
