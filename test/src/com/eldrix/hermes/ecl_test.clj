@@ -375,9 +375,6 @@
    {:ecl "<< 27658006 : { R 116676008 = 79654002 }" :error :not-supported}
    ;; refset field selection (from snomed.org/ecl section 6.6)
    {:ecl " ^ [targetComponentId]  900000000000527005 |SAME AS association reference set|  {{ M referencedComponentId =  67415000 |Hay asthma|  }}" :error :not-supported}
-   ;; wildcard ancestor/parent (from snomed.org/ecl section 6.1)
-   {:ecl "> *" :error :not-supported}
-   {:ecl ">! *" :error :not-supported}
    {:ecl "< 373873005 |Pharmaceutical / biologic product| : 859999999102 |Is in national benefit scheme| = TRUE" :error :invalid-value}
    ;; [0..0] cardinality with != (requires universal quantification, from snomed.org/ecl section 6.5)
    {:ecl "< 404684003 |Clinical finding| : [0..0] 116676008 |Associated morphology| != << 26036001 |Obstruction|" :error :not-supported}
@@ -727,7 +724,13 @@
                                    MINUS < ( <  386617003 |Digestive system finding|  .  363698007 |Finding site|  )")
         r3 (store/top-leaves (.-store *svc*) concept-ids)]  ;; calculate in a different way, albeit slower, to check result
     (is (= r1 r2) "top of set !!> operator should be equivalent to removing descendants via a MINUS clause")
-    (is (= r1 r3) "top of set !!> operator in ECL should return same concept ids as store/top-leaves")))
+    (is (= r1 r3) "top of set !!> operator in ECL should return same concept ids as store/top-leaves"))
+  (testing "Top of the wildcard"
+    (let [results (hermes/ecl->concept-ids *svc* "!!> *")]
+      (is (= results (hermes/ecl->concept-ids *svc* "!!> (*)")))
+      (is (contains? results snomed/Root))
+      (is (not (contains? results 24700007)) "Multiple sclerosis has ancestors")))
+  (is (= #{24700007} (hermes/ecl->concept-ids *svc* "!!> 24700007")) "The top of a single concept is that concept"))
 
 (deftest ^:live test-bottom-of-set
   (let [concept-ids (hermes/ecl->concept-ids *svc* "!!< ( >>  45133009 |Neurotoxic shellfish poisoning|  AND ^  991411000000109 |Emergency care diagnosis simple reference set|)")
@@ -735,7 +738,11 @@
         minus-concept-ids (hermes/ecl->concept-ids *svc* "> (>> 45133009 |Neurotoxic shellfish poisoning|  AND ^  991411000000109 |Emergency care diagnosis simple reference set|)")
         r2 (set/difference concept-ids minus-concept-ids)
         r3 (store/leaves (.-store *svc*) concept-ids)]
-    (is (= r1 r2 r3) "bottom of set !!< operator in ECL should return same concept ids as store/leaves")))
+    (is (= r1 r2 r3) "bottom of set !!< operator in ECL should return same concept ids as store/leaves"))
+  (testing "Bottom of a set that includes its own ancestors, as the wildcard does, is that set without the parents of its members"
+    (is (= (hermes/ecl->concept-ids *svc* "!!< (>> (<< 24700007))")
+           (hermes/ecl->concept-ids *svc* "(>> (<< 24700007)) MINUS >! (>> (<< 24700007))"))))
+  (is (= #{24700007} (hermes/ecl->concept-ids *svc* "!!< 24700007")) "The bottom of a single concept is that concept"))
 
 (defn some-concrete-value?
   "Returns whether a concept's concrete values match the value specified."
@@ -975,7 +982,12 @@
         ">>! * should produce MatchAllDocsQuery (every concept is parent-or-self of some concept)"))
   (testing "< * and <! * should produce the same query"
     (is (= (ecl/parse *svc* "< *") (ecl/parse *svc* "<! *"))
-        "< * and <! * should be equivalent (all concepts except root)")))
+        "< * and <! * should be equivalent (all concepts except root)"))
+  (testing "> * and >! * are the concepts with a subtype"
+    (let [non-leaf (hermes/ecl->concept-ids *svc* "> *")]
+      (is (= non-leaf (hermes/ecl->concept-ids *svc* ">! *")))
+      (is (contains? non-leaf 24700007) "Multiple sclerosis has subtypes")
+      (is (not (contains? non-leaf 426373005)) "Relapsing remitting multiple sclerosis has none"))))
 
 (deftest ^:live test-wildcard-attribute-subset-invariant
   (testing "`* = V` must be a superset of `A = V` for any specific attribute A"

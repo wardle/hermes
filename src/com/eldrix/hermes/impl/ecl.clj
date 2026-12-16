@@ -1529,7 +1529,7 @@
   left) - see 5.4 Order of Operation. Therefore, if a constraintOperator is
   followed by a memberOf function, then the memberOf function is processed prior
   to the constraintOperator.\""
-  [{:keys [store] :as ctx} loc]
+  [{:keys [store searcher] :as ctx} loc]
   (when (and (zx/xml1-> loc :memberFilterConstraint) (not (zx/xml1-> loc :refsetOperator :memberOf)))
     (throw (ex-info "member filter requires the memberOf function" {:error :invalid-value, :s (zx/text loc)})))
   (let [constraint-operator (zx/xml1-> loc :constraintOperator parse-constraint-operator)
@@ -1617,13 +1617,18 @@
                      (and (= :parentOrSelfOf constraint-operator) wildcard?) ;; ">>! *" = all concepts (each is parent-or-self of its child or of itself)
                      (search/q-match-all)
 
-                     ;; "> *"
-                     (and (= :ancestorOf constraint-operator) wildcard?) ;; TODO: support returning all non-leaf concepts
-                     (throw (ex-info "wildcard expressions containing '> *' not yet supported" {:error :not-supported, :s (zx/text loc)}))
+                     ;; "> *" and ">! *" = all concepts with a subtype
+                     (and (#{:ancestorOf :parentOf} constraint-operator) wildcard?)
+                     (search/q-concept-ids (search/parent-concept-ids searcher))
 
-                     ;; ">! *"
-                     (and (= :parentOf constraint-operator) wildcard?) ;; TODO: support returning all non-leaf concepts
-                     (throw (ex-info "wildcard expressions containing '>! *' not yet supported" {:error :not-supported, :s (zx/text loc)}))
+                     ;; "!!> *"
+                     (and (= :top constraint-operator) wildcard?)
+                     (make-nested-query ctx (search/q-match-all) search/q-topOfSet)
+
+                     ;; "!!< *" = all concepts except those that are a parent of another
+                     (and (= :bottom constraint-operator) wildcard?)
+                     (search/q-not (search/q-match-all)
+                                   (search/q-concept-ids (search/parent-concept-ids searcher)))
 
                      (and (nil? constraint-operator) expression-constraint)
                      expression-constraint
@@ -1660,6 +1665,10 @@
 
                      ;; "conceptId"  == SELF
                      (and (nil? constraint-operator) (:conceptId focus-concept))
+                     (search/q-self (:conceptId focus-concept))
+
+                     ;; "!!> conceptId" and "!!< conceptId": the top or bottom of a set of one concept is that concept
+                     (and (#{:top :bottom} constraint-operator) (:conceptId focus-concept))
                      (search/q-self (:conceptId focus-concept))
 
                      ;; "< conceptId"

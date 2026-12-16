@@ -25,7 +25,8 @@
            (org.apache.lucene.analysis.tokenattributes CharTermAttribute)
            (org.apache.lucene.analysis Analyzer)
            (org.apache.lucene.document Document DoubleField TextField Field$Store StoredField LongPoint StringField DoubleDocValuesField NumericDocValuesField IntPoint)
-           (org.apache.lucene.index Term IndexWriter IndexWriterConfig DirectoryReader IndexWriterConfig$OpenMode IndexReader)
+           (org.apache.lucene.index Term IndexWriter IndexWriterConfig DirectoryReader IndexWriterConfig$OpenMode IndexReader
+                                    LeafReaderContext PointValues PointValues$IntersectVisitor PointValues$Relation)
            (org.apache.lucene.search IndexSearcher MatchNoDocsQuery TermQuery FuzzyQuery BooleanClause$Occur PrefixQuery
                                      BooleanQuery$Builder DoubleValuesSource Query ScoreDoc WildcardQuery
                                      MatchAllDocsQuery BooleanQuery BooleanClause)
@@ -591,6 +592,20 @@ items."
   [store concept-id]
   (let [^Collection parent-ids (store/proximal-parent-ids store concept-id)]
     (LongPoint/newSetQuery "concept-id" parent-ids)))
+
+(defn parent-concept-ids
+  "Return the identifiers of the concepts that are the direct IS-A parent of at
+  least one indexed concept."
+  [^IndexSearcher searcher]
+  (let [ids (java.util.HashSet.)
+        visitor (reify PointValues$IntersectVisitor
+                  (^void visit [_ ^int _doc])
+                  (^void visit [_ ^int _doc ^bytes v] (.add ids (LongPoint/decodeDimension v 0)))
+                  (compare [_ _min _max] PointValues$Relation/CELL_CROSSES_QUERY))]
+    (doseq [^LeafReaderContext ctx (.leaves (.getIndexReader searcher))]
+      (when-let [^PointValues pv (.getPointValues (.reader ctx) (str "d" snomed/IsA))]
+        (.intersect pv visitor)))
+    (set ids)))
 
 (defn q-parentOfAny
   "A query for parents (immediate supertypes) of the specified concepts."
