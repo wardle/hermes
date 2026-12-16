@@ -546,9 +546,15 @@
 
   When `base-query` is supplied, it is threaded through to the wildcard term
   filter to narrow the Java-side regex scan to descriptions whose concept is
-  in the outer substrate."
+  in the outer substrate.
+
+  Only active descriptions match unless the constraint has an active filter
+  (ECL §6.8)."
   [ctx base-query loc]
-  (search/q-and (zx/xml-> loc :descriptionFilter #(parse-description-filter ctx base-query %))))
+  (let [filters (zx/xml-> loc :descriptionFilter #(parse-description-filter ctx base-query %))]
+    (search/q-and (if (zx/xml1-> loc :descriptionFilter :activeFilter)
+                    filters
+                    (cons (search/q-description-active true) filters)))))
 
 (defn parse-concept-active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue"

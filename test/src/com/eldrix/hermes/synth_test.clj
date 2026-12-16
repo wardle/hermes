@@ -283,7 +283,9 @@
       (is (= #{22298006} (hermes/ecl->concept-ids svc "* {{ term = \"heart\" }} AND * {{ term = \"myocardial\" }}"))
           "AND intersects concepts, not descriptions")
       (is (= ["Myocardial infarction"] (map :term (hermes/expand-ecl* svc "* {{ term = \"heart attack\" }}" [999001261000000100])))
-          "Expansion returns the preferred synonym of a concept matched through another description"))))
+          "Expansion returns the preferred synonym of a concept matched through another description")
+      (is (empty? (hermes/ecl->concept-ids svc "* {{ term = \"nos\" }}"))
+          "Only active descriptions match by default"))))
 
 (comment
   (run-tests)

@@ -651,7 +651,8 @@
     (testing (str "term filter with string: " s)
       (let [langs (hermes/match-locale *svc*)
             r1 (hermes/ecl->concept-ids *svc* (str "<  64572001 |Disease|  {{ term = \"" s "\"}}"))
-            r2 (into #{} (map :conceptId) (hermes/search *svc* {:s s :language-refset-ids langs :constraint "<  64572001 |Disease| " :show-fsn? true}))
+            r2 (into #{} (map :conceptId) (hermes/search *svc* {:s s :language-refset-ids langs :constraint "<  64572001 |Disease| "
+                                                                 :show-fsn? true :inactive-descriptions? false}))
             r3 (hermes/ecl->concept-ids *svc* (str "<  64572001 |Disease|  {{ term = match:\"" s "\"}}"))]
         (is (= r1 r2 r3))))))
 
