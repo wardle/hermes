@@ -272,7 +272,7 @@
   alphanumeric content (e.g. bare `*`) produces a match-all candidate; we
   reject it unless the outer substrate can narrow the scan, to avoid
   iterating every description in the index."
-  [ctx base-query loc]
+  [{:keys [searcher] :as ctx} base-query loc]
   (let [term (zx/xml1-> loc :wildSearchTerm zx/text)
         folded-term (str/lower-case (fold ctx term))
         pattern (ecl-wildcard->pattern folded-term)
@@ -284,7 +284,7 @@
     (let [narrowed-query (if narrowing-base?
                            (search/q-and [base-query candidate-query])
                            candidate-query)]
-      (->> (search/do-query-for-results (:searcher ctx) narrowed-query nil)
+      (->> (search/do-query-for-results searcher narrowed-query nil)
            (into #{} (keep (match-by-wildcard ctx pattern)))
            (search/q-description-ids)))))
 
@@ -607,7 +607,7 @@
 (defn allowed-wildcard-attribute-types
   "Return relationship type-ids allowed by a literal wildcard attribute name:
   descendants of 246061005 |Attribute|, excluding 116680003 |Is a|."
-  [store]
+  [{:keys [store]}]
   (disj (store/all-children store snomed/Attribute) snomed/IsA))
 
 (defn q-wildcard-attribute-in-set
@@ -618,8 +618,8 @@
   Attribute types are descendants of 246061005 |Attribute|, excluding
   116680003 |Is a| so taxonomic relationships do not satisfy a literal
   wildcard refinement."
-  [{:keys [store]} value-concept-ids]
-  (let [attribute-types (allowed-wildcard-attribute-types store)
+  [{:keys [store] :as ctx} value-concept-ids]
+  (let [attribute-types (allowed-wildcard-attribute-types ctx)
         sources (store/child-relationships-of-types store value-concept-ids attribute-types)]
     (if (seq sources)
       (search/q-concept-ids sources)
@@ -790,7 +790,7 @@
   (= :wildcard attribute-ids))
 
 (s/fdef concept-satisfies-group-constraints?
-  :args (s/cat :store ::store
+  :args (s/cat :ctx ::ctx
                :wildcard-attribute-types (s/? (s/nilable (s/every :info.snomed.Concept/id :kind set?)))
                :concept-id :info.snomed.Concept/id
                :constraints (s/coll-of ::group-constraint)))
@@ -801,9 +801,9 @@
   is the allowed set of Attribute descendants to restrict `:wildcard`
   matching; callers iterating many candidates should pre-resolve it with
   [[wildcard-attribute-types-for-constraints]] to avoid repeated store lookups."
-  ([store concept-id constraints]
-   (concept-satisfies-group-constraints? store nil concept-id constraints))
-  ([store wildcard-attribute-types concept-id constraints]
+  ([ctx concept-id constraints]
+   (concept-satisfies-group-constraints? ctx nil concept-id constraints))
+  ([{:keys [store]} wildcard-attribute-types concept-id constraints]
    (group-constraints-satisfied?
     (store/properties store concept-id) wildcard-attribute-types constraints)))
 
@@ -811,9 +811,9 @@
   "Resolve the allowed wildcard attribute type-ids if needed by `constraints`.
   Returns nil when no constraint uses `:wildcard`, so the validator does not
   apply a restriction."
-  [store constraints]
+  [ctx constraints]
   (when (some wildcard-constraint? constraints)
-    (allowed-wildcard-attribute-types store)))
+    (allowed-wildcard-attribute-types ctx)))
 
 (s/fdef ungrouped-constraint-satisfied?
   :args (s/cat :properties map?
@@ -830,14 +830,14 @@
     (constraint-satisfied? merged-props constraint)))
 
 (s/fdef concept-satisfies-ungrouped-constraint?
-  :args (s/cat :store ::store
+  :args (s/cat :ctx ::ctx
                :concept-id :info.snomed.Concept/id
                :constraint ::group-constraint))
 (defn concept-satisfies-ungrouped-constraint?
   "Does the concept satisfy an ungrouped attribute constraint?
   Fetches [[store/properties]] and delegates to
   [[ungrouped-constraint-satisfied?]]."
-  [store concept-id constraint]
+  [{:keys [store]} concept-id constraint]
   (ungrouped-constraint-satisfied? (store/properties store concept-id) constraint))
 
 (def ^:private concrete-numeric-comparison-ops
@@ -935,7 +935,7 @@
           maybe-match-ids (realise-concept-ids ctx (narrow (search/q-and [presence-query has-target-query])))
           validated-maybe (into #{}
                                 (filter #(concept-satisfies-ungrouped-constraint?
-                                          (:store ctx) % constraint))
+                                          ctx % constraint))
                                 maybe-match-ids)]
       (search/q-or [definitely-match-query (search/q-concept-ids validated-maybe)]))))
 
@@ -1175,9 +1175,9 @@
           broad-query (prefilter-for-group ctx group-constraints)
           candidate-query (if base-query (search/q-and [base-query broad-query]) broad-query)
           candidate-ids (realise-concept-ids ctx candidate-query)
-          wildcard-attribute-types (wildcard-attribute-types-for-constraints (:store ctx) group-constraints)
+          wildcard-attribute-types (wildcard-attribute-types-for-constraints ctx group-constraints)
           validated-ids (into #{}
-                              (filter #(concept-satisfies-group-constraints? (:store ctx) wildcard-attribute-types % group-constraints))
+                              (filter #(concept-satisfies-group-constraints? ctx wildcard-attribute-types % group-constraints))
                               candidate-ids)]
       (search/q-concept-ids validated-ids))
     (catch IndexSearcher$TooManyClauses e
@@ -1445,7 +1445,7 @@
   "Return the function that, given a realised set of concept identifiers, builds
   the query applying constraint operator `op` to that set (for use with
   [[make-nested-query]]). Throws if `op` is not a recognised constraint operator."
-  [store op]
+  [{:keys [store]} op]
   (case op
     :descendantOf       search/q-descendantOfAny
     :descendantOrSelfOf search/q-descendantOrSelfOfAny
@@ -1537,7 +1537,7 @@
                      ;; set (ECL §5.4: memberOf is processed prior to the operator)
                      member-of
                      (make-nested-query ctx member-query
-                                        (constraint-operator->nested-fn store constraint-operator))
+                                        (constraint-operator->nested-fn ctx constraint-operator))
 
                      ;; "<< *"
                      (and (= :descendantOrSelfOf constraint-operator) wildcard?) ;; "<< *" = all concepts

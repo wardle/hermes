@@ -1053,7 +1053,7 @@
                   (catch clojure.lang.ExceptionInfo e (:error (ex-data e)))))))))
 
 (deftest ^:live test-allowed-wildcard-attribute-types
-  (let [types (ecl/allowed-wildcard-attribute-types (:store *svc*))]
+  (let [types (ecl/allowed-wildcard-attribute-types *svc*)]
     (is (contains? types 367565008)
         "descendants of 246061005 |Attribute| outside the concept model hierarchy must be allowed")
     (is (not (contains? types snomed/IsA))
@@ -1369,19 +1369,19 @@
     ;; Constraints use fully realised target sets, while store data is checked
     ;; against raw grouped relationship targets.
     (testing "Amoxicillin + strength > 250"
-      (is (ecl/concept-satisfies-group-constraints? store 392259005
+      (is (ecl/concept-satisfies-group-constraints? *svc* 392259005
             [[:in #{762949000} #{372687004}]
              [:> #{1142135004} 250.0]])))
     (testing "Amoxicillin + strength < 250 — no single group"
-      (is (not (ecl/concept-satisfies-group-constraints? store 392259005
+      (is (not (ecl/concept-satisfies-group-constraints? *svc* 392259005
                  [[:in #{762949000} #{372687004}]
                   [:< #{1142135004} 250.0]]))))
     (testing "Clavulanate + strength < 250"
-      (is (ecl/concept-satisfies-group-constraints? store 392259005
+      (is (ecl/concept-satisfies-group-constraints? *svc* 392259005
             [[:in #{762949000} #{395938000}]
              [:< #{1142135004} 250.0]])))
     (testing "A substance ingredient must not satisfy != << Substance"
-      (is (not (ecl/concept-satisfies-group-constraints? store 392259005
+      (is (not (ecl/concept-satisfies-group-constraints? *svc* 392259005
                  [[:in #{762949000} #{372687004}]
                   [:not-in #{762949000} (store/all-children store 105590001)]]))))))
 
