@@ -26,7 +26,7 @@
             [instaparse.core :as insta])
   (:import (org.apache.lucene.search Query IndexSearcher IndexSearcher$TooManyClauses)
            (java.time LocalDate)
-           (java.util.regex Pattern)
+           (com.google.re2j Pattern)
            (com.eldrix.hermes.snomed Result)))
 
 (s/def ::query #(instance? Query %))
@@ -184,7 +184,7 @@
   [ctx ^Pattern pattern]
   (fn [^Result r]
     (let [term (.term r)]
-      (when (and term (re-matches pattern (str/lower-case (fold ctx term))))
+      (when (and term (.matches (.matcher pattern ^String (str/lower-case (fold ctx term)))))
         (.id r)))))
 
 (defn parse-match-search-term-set
@@ -195,10 +195,10 @@
 (s/fdef ecl-wildcard->pattern
   :args (s/cat :s string?))
 (defn ecl-wildcard->pattern
-  "Compile a folded ECL wildcard string into a regex pattern intended for
-  `re-matches` (which requires the whole input to match). ECL uses '*' as the
-  only wildcard character. '\\*', '\\\\' and '\\\"' represent literal '*',
-  '\\' and '\"' respectively."
+  "Compile a folded ECL wildcard string into an RE2J pattern, which matches in
+  time linear in the input, intended for `Matcher.matches` (which requires the
+  whole input to match). ECL uses '*' as the only wildcard character. '\\*',
+  '\\\\' and '\\\"' represent literal '*', '\\' and '\"' respectively."
   ^Pattern [^String s]
   (let [sb (StringBuilder.)]
     (loop [i 0]

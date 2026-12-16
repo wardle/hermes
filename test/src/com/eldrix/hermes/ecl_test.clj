@@ -63,7 +63,10 @@
 (deftest ^:live ecl-wildcard-pattern
   (doseq [[pattern input expected] ecl-wildcard-cases]
     (testing (str "wild:\"" pattern "\" vs \"" input "\"")
-      (is (= expected (boolean (re-matches (ecl/ecl-wildcard->pattern pattern) input)))))))
+      (is (= expected (.matches (.matcher (ecl/ecl-wildcard->pattern pattern) input))))))
+  (testing "matching takes time linear in the input, without backtracking"
+    (let [pattern (ecl/ecl-wildcard->pattern (str (apply str (repeat 30 "*")) "x"))]
+      (is (false? (deref (future (.matches (.matcher pattern (apply str (repeat 100 "a"))))) 1000 :timeout))))))
 
 (def ^:live simple-tests
   [{:ecl "404684003 |Clinical finding|"
