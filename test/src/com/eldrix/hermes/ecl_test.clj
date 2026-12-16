@@ -217,9 +217,8 @@
            (is (empty? concept-ids) "All subtypes of multiple sclerosis should be active"))}
 
    ;; description type filter
-   {:ecl  "24700007 {{ type = fsn }}"
-    :opts #{:skip-counts}                                   ;; expand-ecl applies q-synonym so manual count from its results is 0
-    :f    (fn [concept-ids] (is (concept-ids 24700007) "Multiple sclerosis should be found via its FSN"))}
+   {:ecl "24700007 {{ type = fsn }}"
+    :f   (fn [concept-ids] (is (concept-ids 24700007) "Multiple sclerosis should be found via its FSN"))}
    {:ecl "24700007 {{ type = syn }}"
     :f   (fn [concept-ids] (is (concept-ids 24700007) "Multiple sclerosis should be found via its synonyms"))}
 
@@ -278,10 +277,9 @@
            (is (not (concept-ids 24700007)) "wild without a leading * should not match mid-term text"))}
 
    ;; wildcard term filter — same-description semantics
-   {:ecl  "24700007 {{ D term = wild:\"multiple sclerosis (disorder)\", type = fsn }}"
-    :opts #{:skip-counts}                                   ;; expand-ecl applies q-synonym so manual count from its results is 0
-    :f    (fn [concept-ids]
-            (is (concept-ids 24700007) "FSN wildcard should match when the same description is an FSN"))}
+   {:ecl "24700007 {{ D term = wild:\"multiple sclerosis (disorder)\", type = fsn }}"
+    :f   (fn [concept-ids]
+           (is (concept-ids 24700007) "FSN wildcard should match when the same description is an FSN"))}
    {:ecl "24700007 {{ D term = wild:\"multiple sclerosis (disorder)\", type = syn }}"
     :f   (fn [concept-ids]
            (is (not (concept-ids 24700007)) "synonym type filter must not match via a different description"))}
@@ -304,13 +302,12 @@
 
 
 (deftest ^:live do-simple-tests
-  (doseq [{:keys [ecl as f opts] :or {as :concept-ids}} simple-tests]
+  (doseq [{:keys [ecl as f] :or {as :concept-ids}} simple-tests]
     (testing ecl
-      (let [ids (hermes/ecl->concept-ids *svc* ecl)]
-        (when-not (:skip-counts opts)
-          (let [manual-count (count (into #{} (map :conceptId) (hermes/expand-ecl *svc* ecl)))]
-            (is (= manual-count (hermes/ecl-count *svc* ecl))
-                "ecl-count should match the manually-deduped concept-id count from expand-ecl")))
+      (let [ids (hermes/ecl->concept-ids *svc* ecl)
+            manual-count (count (into #{} (map :conceptId) (hermes/expand-ecl *svc* ecl)))]
+        (is (= manual-count (hermes/ecl-count *svc* ecl))
+            "ecl-count should match the manually-deduped concept-id count from expand-ecl")
         (when f
           (case as
             :concept-ids (f ids)
