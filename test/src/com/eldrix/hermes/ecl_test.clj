@@ -712,7 +712,13 @@
   (is (hermes/valid-ecl? "<  64572001 |Disease|  {{ term = \"hjärt\" }}")
       "2-byte UTF-8 in terms")
   (is (hermes/valid-ecl? "<  64572001 |Disease|  {{ term = \"麻疹\" }}")
-      "3-byte UTF-8 in terms"))
+      "3-byte UTF-8 in terms")
+  (testing "ECL 2.3"
+    (is (hermes/valid-ecl? "^R 73211009 |Diabetes mellitus|") "refsetContainingAny")
+    (is (hermes/valid-ecl? "<< 73211009 {{ C active = * }}") "active wildcard in a concept filter")
+    (is (hermes/valid-ecl? "<< 73211009 {{ D active = * }}") "active wildcard in a description filter")
+    (is (hermes/valid-ecl? "^ 991411000000109 {{ M active = * }}") "active wildcard in a member filter")
+    (is (hermes/valid-ecl? "< 763158003: 1142135004 = \"2\\*\"") "concrete string with an escaped *")))
 
 (deftest ^:live test-top-of-set
   (let [concept-ids (hermes/ecl->concept-ids *svc* " <  386617003 |Digestive system finding|  .  363698007 |Finding site|")
@@ -810,7 +816,11 @@
       (is (= inactive-false inactive-zero)
           "C active = 0 should be equivalent to C active = false")
       (is (empty? inactive-false)
-          "no inactive MS descendants reachable through active-only IS-A index"))))
+          "no inactive MS descendants reachable through active-only IS-A index")))
+  (testing "active = * keeps active and inactive concepts"
+    (let [with-history (hermes/ecl->concept-ids *svc* "<< 24700007 {{ +HISTORY }}")]
+      (is (some #(not (:active (hermes/concept *svc* %))) with-history) "precondition: the history supplement adds inactive concepts")
+      (is (= with-history (hermes/ecl->concept-ids *svc* "(<< 24700007 {{ +HISTORY }}) {{ C active = * }}"))))))
 
 (deftest ^{:live true :uk true} test-dialect-filter
   ;; Use clinical findings as a base: the UK edition ships concepts that have

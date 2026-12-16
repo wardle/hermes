@@ -236,7 +236,16 @@
                      [22298006 false]]]
                 (gen/generate (rf2/gen-simple-refset {:refsetId 991411000000109 :referencedComponentId referencedComponentId
                                                       :active active :fields []})))
-        language-item (gen/generate (rf2/gen-language-refset {:refsetId 999001261000000100 :active true :fields []}))]
+        language-item (gen/generate (rf2/gen-language-refset {:refsetId 999001261000000100 :active true :fields []}))
+        concepts (map #(gen/generate (rf2/gen-concept {:id % :active true})) [991411000000109 22298006 64572001 73211009])
+        descriptions (for [[conceptId term] [[991411000000109 "Emergency care diagnosis simple reference set"]
+                                             [22298006 "Myocardial infarction"]
+                                             [64572001 "Disease"]
+                                             [73211009 "Diabetes mellitus"]]]
+                       (gen/generate (rf2/gen-description {:conceptId conceptId :active true :typeId snomed/Synonym
+                                                           :languageCode "en" :term term})))]
+    (write-components release-path "sct2_Concept_Snapshot_GB1000000_20180401.txt" concepts)
+    (write-components release-path "sct2_Description_Snapshot_GB1000000_20180401.txt" descriptions)
     (write-components release-path "sct2_Relationship_Snapshot_GB1000000_20180401.txt" relationships)
     (write-components release-path "der2_Refset_SimpleSnapshot_INT_20230131.txt" items)
     (write-components release-path "der2_cRefset_LanguageSnapshot-en-GB_GB1000000_20180401.txt" [language-item])
@@ -255,7 +264,15 @@
              (hermes/refset-members svc 991411000000109 999001261000000100 {:active true})))
       (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109}))))
       (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active true}))))
-      (is (= #{6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active false})))))))
+      (is (= #{6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active false}))))
+      (is (= #{991411000000109} (hermes/ecl->concept-ids svc "^R 22298006"))
+          "^R gives the reference sets with an active item for the concept")
+      (is (empty? (hermes/ecl->concept-ids svc "^R 73211009"))
+          "^R ignores inactive items")
+      (is (= #{991411000000109} (hermes/ecl->concept-ids svc "^R *"))
+          "^R * gives the reference sets with an active item for any concept, so not a language reference set")
+      (is (= #{64572001 22298006 73211009} (hermes/ecl->concept-ids svc "^ 991411000000109 {{ M active = * }}"))
+          "A member filter of active = * matches active and inactive items"))))
 
 (deftest test-description-filters
   (let [{:keys [release-path db-path]} *paths*
@@ -285,7 +302,9 @@
       (is (= ["Myocardial infarction"] (map :term (hermes/expand-ecl* svc "* {{ term = \"heart attack\" }}" [999001261000000100])))
           "Expansion returns the preferred synonym of a concept matched through another description")
       (is (empty? (hermes/ecl->concept-ids svc "* {{ term = \"nos\" }}"))
-          "Only active descriptions match by default"))))
+          "Only active descriptions match by default")
+      (is (= #{9826008} (hermes/ecl->concept-ids svc "* {{ term = \"conjunctivitis\", active = * }}"))
+          "A description filter of active = * matches active and inactive descriptions"))))
 
 (comment
   (run-tests)

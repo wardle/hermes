@@ -47,7 +47,7 @@
   (s/keys :req-un [::error] :opt-un [::text ::s ::line ::column]))
 
 (def ecl-grammar
-  (-> (c/abnf (slurp (io/resource "ecl-v2.2.abnf")))
+  (-> (c/abnf (slurp (io/resource "ecl-v2.3.abnf")))
       (update :memberFilter #(apply c/ord (:parsers %)))   ;; see https://github.com/wardle/hermes/issues/72 - force ordering
       (assoc
        :UTF8-2 (c/unicode-char 0x0080 0x07ff)
@@ -514,17 +514,28 @@
     (or (zx/xml1-> loc :dialectIdFilter #(parse-dialect-id-filter ctx acceptability-set %))
         (zx/xml1-> loc :dialectAliasFilter #(parse-dialect-alias-filter acceptability-set %)))))
 
-(defn parse-description-active-filter
+(defn parse-active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue
-  activeValue = activeTrueValue / activeFalseValue
+  activeValue = activeTrueValue / activeFalseValue / wildCard
   activeTrueValue = \"1\" / \"true\"
-  activeFalseValue = \"0\" / \"false\""
+  activeFalseValue = \"0\" / \"false\"
+  Return the active status that the filter matches: true or false; :any for
+  `= *`; or :none for `!= *`."
   [loc]
-  (let [active? (boolean (zx/xml1-> loc :activeValue :activeTrueValue))
-        op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
-    (case op
-      "=" (search/q-description-active active?)
-      "!=" (search/q-description-active (not active?)))))
+  (let [equals? (= "=" (zx/xml1-> loc :booleanComparisonOperator zx/text))]
+    (if (zx/xml1-> loc :activeValue :wildCard)
+      (if equals? :any :none)
+      (let [active? (some? (zx/xml1-> loc :activeValue :activeTrueValue))]
+        (if equals? active? (not active?))))))
+
+(defn parse-description-active-filter
+  "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue"
+  [loc]
+  (let [active (parse-active-filter loc)]
+    (case active
+      :any  (search/q-match-all)
+      :none (search/q-match-none)
+      (search/q-description-active active))))
 
 (defn parse-description-filter
   "2.0: descriptionFilter = termFilter / languageFilter / typeFilter / dialectFilter / moduleFilter / effectiveTimeFilter / activeFilter\n
@@ -559,11 +570,11 @@
 (defn parse-concept-active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue"
   [loc]
-  (let [active? (boolean (zx/xml1-> loc :activeValue :activeTrueValue))
-        op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
-    (case op
-      "=" (search/q-concept-active active?)
-      "!=" (search/q-concept-active (not active?)))))
+  (let [active (parse-active-filter loc)]
+    (case active
+      :any  (search/q-match-all)
+      :none (search/q-match-none)
+      (search/q-concept-active active))))
 
 (defn parse-concept-filter
   "conceptFilter = definitionStatusFilter / moduleFilter / effectiveTimeFilter / activeFilter"
@@ -1348,12 +1359,13 @@
 (defn parse-member-filter--active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue
    booleanComparisonOperator = \"=\" / \"!=\"
-   activeValue = activeTrueValue / activeFalseValue"
+   activeValue = activeTrueValue / activeFalseValue / wildCard"
   [_ctx refset-query loc]
-  (let [active? (boolean (zx/xml1-> loc :activeValue :activeTrueValue))
-        op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
-    (members/q-and [refset-query
-                    (members/q-field-boolean "active" (if (= "=" op) active? (not active?)))])))
+  (let [active (parse-active-filter loc)]
+    (case active
+      :any  refset-query
+      :none (search/q-match-none)
+      (members/q-and [refset-query (members/q-field-boolean "active" active)]))))
 
 (defn parse-member-filter--module-filter
   "moduleFilter = moduleIdKeyword ws booleanComparisonOperator ws (subExpressionConstraint / eclConceptReferenceSet)"
@@ -1461,6 +1473,19 @@
       (throw (ex-info "selection of other fields in refset(s) not supported" {:error :not-supported, :s (zx/text loc), :wildcard (boolean wildcard), :refset-field-names refset-field-names}))
       true)))
 
+(defn refsets-containing-any
+  "Return the identifiers of the reference sets with an active item whose
+  referenced component is one of `concept-ids`."
+  [{:keys [store]} concept-ids]
+  (into #{} (mapcat #(store/component-refset-ids store %)) concept-ids))
+
+(defn refsets-containing-any-concept
+  "Return the identifiers of the installed reference sets with an active item
+  whose referenced component is a concept."
+  [{:keys [store searcher]}]
+  (into #{} (filter #(pos? (.count ^IndexSearcher searcher (search/q-memberOf %))))
+        (store/installed-reference-sets store)))
+
 (defn constraint-operator->nested-fn
   "Return the function that, given a realised set of concept identifiers, builds
   the query applying constraint operator `op` to that set (for use with
@@ -1481,7 +1506,7 @@
                     {:error :not-supported, :constraint-operator op}))))
 
 (defn parse-subexpression-constraint
-  "subExpressionConstraint = [constraintOperator ws] ( ( [memberOf ws] (eclFocusConcept / ( ws expressionConstraint ws )) *(ws memberFilterConstraint)) / (eclFocusConcept / ( ws expressionConstraint ws )) ) *(ws (descriptionFilterConstraint / conceptFilterConstraint)) [ws historySupplement]
+  "subExpressionConstraint = [constraintOperator ws] ( ( [refsetOperator ws] (eclFocusConcept / ( ws expressionConstraint ws )) *(ws memberFilterConstraint)) / (eclFocusConcept / ( ws expressionConstraint ws )) ) *(ws (descriptionFilterConstraint / conceptFilterConstraint)) [ws historySupplement]
 
   For the history supplement, the current implementation realises the main
   constraint and then expands to include historic associations. An alternative
@@ -1505,10 +1530,11 @@
   followed by a memberOf function, then the memberOf function is processed prior
   to the constraintOperator.\""
   [{:keys [store] :as ctx} loc]
-  (when (and (zx/xml1-> loc :memberFilterConstraint) (not (zx/xml1-> loc :memberOf)))
+  (when (and (zx/xml1-> loc :memberFilterConstraint) (not (zx/xml1-> loc :refsetOperator :memberOf)))
     (throw (ex-info "member filter requires the memberOf function" {:error :invalid-value, :s (zx/text loc)})))
   (let [constraint-operator (zx/xml1-> loc :constraintOperator parse-constraint-operator)
-        member-of (zx/xml1-> loc :memberOf #(parse-member-of ctx %))
+        member-of (zx/xml1-> loc :refsetOperator :memberOf #(parse-member-of ctx %))
+        refset-containing-any? (some? (zx/xml1-> loc :refsetOperator :refsetContainingAny))
         focus-concept (zx/xml1-> loc :eclFocusConcept parse-focus-concept)
         wildcard? (= :wildcard focus-concept)
         expression-constraint (zx/xml1-> loc :expressionConstraint (partial parse-expression-constraint ctx))
@@ -1544,19 +1570,27 @@
                          :else
                          (throw (ex-info "memberOf requires a reference set concept, a set of reference set concepts, or a wildcard"
                                          {:error :invalid-value, :s (zx/text loc)}))))
+        ;; "^R ..." — the reference sets with an active item for the given concepts (ECL §6.1)
+        containing-query (when refset-containing-any?
+                           (search/q-concept-ids
+                            (cond
+                              wildcard?                  (refsets-containing-any-concept ctx)
+                              (:conceptId focus-concept) (refsets-containing-any ctx [(:conceptId focus-concept)])
+                              :else                      (refsets-containing-any ctx (realise-concept-ids ctx expression-constraint)))))
+        refset-query (or member-query containing-query)
         base-query (cond
                      ;; "*"
-                     (and (nil? member-of) (nil? constraint-operator) wildcard?) ;; "*" = all concepts
+                     (and (nil? refset-query) (nil? constraint-operator) wildcard?) ;; "*" = all concepts
                      (search/q-match-all)                   ;; see https://confluence.ihtsdotools.org/display/DOCECL/6.1+Simple+Expression+Constraints
 
-                     ;; "^ ..." — memberOf with no constraint operator: the member set itself
-                     (and member-of (nil? constraint-operator))
-                     member-query
+                     ;; "^ ..." or "^R ..." with no constraint operator: the set itself
+                     (and refset-query (nil? constraint-operator))
+                     refset-query
 
-                     ;; "< ^ ...", "<< ^ ...", etc. — apply the operator to the member
-                     ;; set (ECL §5.4: memberOf is processed prior to the operator)
-                     member-of
-                     (make-nested-query ctx member-query
+                     ;; "< ^ ...", "<< ^R ...", etc. — apply the operator to the set
+                     ;; (ECL §5.4: the refset operator is processed prior to the operator)
+                     refset-query
+                     (make-nested-query ctx refset-query
                                         (constraint-operator->nested-fn ctx constraint-operator))
 
                      ;; "<< *"
