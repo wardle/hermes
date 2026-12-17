@@ -362,10 +362,6 @@
    ;; reason, not an internal case miss
    {:ecl "< 373873005 : { 1142135004 = true }" :error :not-supported :reason :boolean-in-group}
    {:ecl "< 373873005 : { 1142135004 != false }" :error :not-supported :reason :boolean-in-group}
-   ;; attribute group cardinality (from snomed.org/ecl section 6.3)
-   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..3] { 127489000 |Has active ingredient| = < 105590001 |Substance| }" :error :not-supported}
-   {:ecl "< 404684003 |Clinical finding| : [1..1] { 363698007 |Finding site| = < 91723000 |Anatomical structure| }" :error :not-supported}
-   {:ecl "< 404684003 |Clinical finding| : [0..0] { [2..*] 363698007 |Finding site| = < 91723000 |Anatomical structure| }" :error :not-supported}
    ;; cardinality + reverse flag (from snomed.org/ecl section 6.3)
    {:ecl "< 105590001 |Substance| : [3..3] R 127489000 |Has active ingredient| = *" :error :not-supported}
    ;; reverse flag inside an attribute group — cannot be faithfully represented
@@ -635,7 +631,40 @@
       (is (->> results
                (map :conceptId)
                (map (fn [concept-id] (count (hermes/parent-relationships-of-type *svc* concept-id 370135005))))
-               (every? #(> % 1)))))))
+               (every? #(> % 1))))))
+  ;; 392259005: amoxicillin 875mg / clavulanate 125mg oral product
+  ;; Group 1: amoxicillin ingredient. Group 2: clavulanate ingredient.
+  (testing "Attribute group cardinality (from snomed.org/ecl section 6.3)"
+    (let [ids      #(hermes/ecl->concept-ids *svc* %)
+          focus    (ids "< 27658006")
+          any      (ids "< 27658006: { << 127489000 = < 105590001 }")
+          one      (ids "< 27658006: [1..1] { << 127489000 = < 105590001 }")
+          two+     (ids "< 27658006: [2..*] { << 127489000 = < 105590001 }")]
+      (is (= any (ids "< 27658006: [1..*] { << 127489000 = < 105590001 }"))
+          "[1..*] is the default attribute group cardinality")
+      (is (= focus (ids "< 27658006: [0..*] { << 127489000 = < 105590001 }"))
+          "[0..*] does not constrain")
+      (is (= (set/difference focus any) (ids "< 27658006: [0..0] { << 127489000 = < 105590001 }"))
+          "[0..0] is the focus without any matching group")
+      (is (= (set/difference focus two+) (ids "< 27658006: [0..1] { << 127489000 = < 105590001 }"))
+          "[0..1] is the focus without two or more matching groups")
+      (is (= any (set/union one two+)))
+      (is (empty? (set/intersection one two+)))
+      (is (two+ 392259005) "Two groups each have an ingredient")
+      (is (not (one 392259005)))
+      (is (contains? (ids "< 27658006: [2..2] { << 127489000 = < 105590001 }") 392259005))))
+  (testing "Attribute cardinality within a group (from snomed.org/ecl section 6.3)"
+    (let [ids #(hermes/ecl->concept-ids *svc* %)]
+      (is (= (ids "< 27658006: { << 127489000 = << 372687004 }")
+             (ids "< 27658006: { [1..*] << 127489000 = << 372687004 }"))
+          "[1..*] is the default attribute cardinality")
+      (is (contains? (ids "< 27658006: { [0..0] << 127489000 = << 372687004 }") 392259005)
+          "Group 2 has no amoxicillin")
+      (is (not (contains? (ids "< 27658006: [0..0] { [0..0] << 127489000 = << 372687004 }") 392259005))
+          "Not every group has amoxicillin")
+      (is (= (set/difference (ids "< 27658006") (ids "< 27658006: { [2..*] << 127489000 = < 105590001 }"))
+             (ids "< 27658006: [0..0] { [2..*] << 127489000 = < 105590001 }"))
+          "No group with two or more ingredients"))))
 
 (deftest ^:live test-term-filter
   (doseq [s ["heart att" "sjogren" "Sjögren" "heart" "hjärt"]]
@@ -907,7 +936,10 @@
       (is (= (set/intersection x g) (ids (str "< 27658006 AND " group))))
       (is (= (set/difference x g) (ids (str "< 27658006 MINUS " group))))
       (is (= (set/union (ids "<< 24700007") (set/intersection x g))
-             (ids (str "<< 24700007 OR (< 27658006 AND " group ")")))))))
+             (ids (str "<< 24700007 OR (< 27658006 AND " group ")"))))
+      (is (= (set/difference x (ids "< 27658006 : [2..*] { << 127489000 = < 105590001 }"))
+             (ids "< 27658006 AND (< 763158003 : [0..1] { << 127489000 = < 105590001 })"))
+          "[0..1] excludes only the concepts with two or more matching groups"))))
 
 (deftest ^:live test-ungrouped-not-equals-existential
   (testing "Ungrouped != is existential: concept must have the attribute, with at least one value outside the target set"
@@ -1217,7 +1249,10 @@
         "!= must evaluate raw relationship targets, not ancestor-expanded values")
     (is (not (ecl/group-constraints-satisfied? test-properties
                [[:not-in #{762949000} #{372687004 395938000}]]))
-        "Both groups have ingredients in the exclusion set"))
+        "Both groups have ingredients in the exclusion set")
+    (is (not (ecl/group-constraints-satisfied? test-properties
+               [[:not-in #{762949000 1142135004} #{372687004 395938000}]]))
+        "A concrete value is not a concept outside the exclusion set"))
   (testing "Minus operator"
     (is (ecl/group-constraints-satisfied? test-properties
           [[:minus #{762949000} #{372687004}]])
@@ -1335,7 +1370,10 @@
         "Groups have ingredient values")
     (is (not (ecl/group-constraints-satisfied? test-properties
                [[:* #{100000102} nil]]))
-        "No group has values for non-existent type"))
+        "No group has values for non-existent type")
+    (is (not (ecl/group-constraints-satisfied? test-properties
+               [[:* #{762949000 1142135004} nil {:min-value 2 :max-value 2}]]))
+        "A concrete value is not a concept"))
   (testing "Group 0 never matches"
     (is (not (ecl/group-constraints-satisfied? test-properties
                [[:in #{116680003} #{778315007}]]))
@@ -1350,6 +1388,25 @@
                [[:in #{762949000} #{372687004}]
                 [:= #{1142135004} 125.0]]))
         "Constraints split across groups must not be combined"))
+  (testing "Attribute cardinality within a group"
+    (is (ecl/group-constraints-satisfied? mixed-expression-properties
+          [[:in #{762949000} #{372687004 395938000} {:min-value 2 :max-value 2}]])
+        "The group has exactly two matching ingredients")
+    (is (not (ecl/group-constraints-satisfied? mixed-expression-properties
+               [[:in #{762949000} #{372687004 395938000} {:min-value 1 :max-value 1}]]))
+        "The group has two matching ingredients, not one")
+    (is (ecl/group-constraints-satisfied? test-properties
+          [[:in #{762949000} #{372687004} {:min-value 0 :max-value 0}]])
+        "Group 2 has no amoxicillin")
+    (is (not (ecl/group-constraints-satisfied? mixed-expression-properties
+               [[:in #{762949000} #{372687004} {:min-value 0 :max-value 0}]]))
+        "The only group has amoxicillin")
+    (is (ecl/group-constraints-satisfied? test-properties
+          [[:not-in #{762949000} #{372687004} {:min-value 0 :max-value 0}]])
+        "Group 1 has no ingredient other than amoxicillin")
+    (is (ecl/group-constraints-satisfied? mixed-concrete-properties
+          [[:> #{1142135004} 100.0 {:min-value 2 :max-value 2}]])
+        "The group has two strengths over 100"))
   (testing "Disjunction and nesting within a group"
     (is (ecl/group-constraints-satisfied? test-properties
           [[:or [:in #{762949000} #{100000102}] [:= #{1142135004} 125.0]]])
@@ -1365,6 +1422,12 @@
                [[:or [:and [:in #{762949000} #{372687004}] [:= #{1142135004} 125.0]]
                      [:in #{762949000} #{100000102}]]]))
         "A nested conjunction must be satisfied within one group"))
+  (testing "Count of matching groups"
+    (is (= 2 (ecl/matching-group-count test-properties [[:* #{762949000} nil]])))
+    (is (= 1 (ecl/matching-group-count test-properties [[:in #{762949000} #{372687004}]])))
+    (is (= 0 (ecl/matching-group-count test-properties [[:in #{762949000} #{100000102}]])))
+    (is (= 0 (ecl/matching-group-count group-zero-only-properties []))
+        "Group 0 is never counted"))
   (testing "Numeric ordering on non-numeric concrete values throws"
     (is (thrown? ClassCastException
           (ecl/group-constraints-satisfied?
