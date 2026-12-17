@@ -1250,13 +1250,16 @@
 (defn- example-historical-associations
   "Returns 'n' examples of the type of historical association specified."
   [^Svc svc type-id n]
-  (let [ch (a/chan 100 (remove :active))]
-    (a/thread (store/stream-all-concepts (.-store svc) ch))
+  (let [ch (a/chan 100 (remove :active))
+        streaming (a/thread (store/stream-all-concepts (.-store svc) ch))]
     (loop [i 0
            result {}]
       (let [c (a/<!! ch)]
         (if-not (and c (< i n))
-          result
+          (do (a/close! ch)
+              (while (a/poll! ch))                          ;; release a put blocked before the close, so the stream ends
+              (a/<!! streaming)                             ;; wait until the stream has closed its read transaction
+              result)
           (let [assocs (historical-associations svc (:id c))
                 append? (contains? assocs type-id)]
             (recur (if append? (inc i) i)
