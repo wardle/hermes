@@ -366,9 +366,6 @@
    {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..3] { 127489000 |Has active ingredient| = < 105590001 |Substance| }" :error :not-supported}
    {:ecl "< 404684003 |Clinical finding| : [1..1] { 363698007 |Finding site| = < 91723000 |Anatomical structure| }" :error :not-supported}
    {:ecl "< 404684003 |Clinical finding| : [0..0] { [2..*] 363698007 |Finding site| = < 91723000 |Anatomical structure| }" :error :not-supported}
-   ;; unsupported grouped syntax should fail closed until implemented
-   {:ecl "< 404684003 : { 363698007 = << 39057004 OR 116676008 = << 415582006 }" :error :not-supported}
-   {:ecl "< 404684003 : { (363698007 = << 39057004 , 116676008 = << 415582006) }" :error :not-supported}
    ;; cardinality + reverse flag (from snomed.org/ecl section 6.3)
    {:ecl "< 105590001 |Substance| : [3..3] R 127489000 |Has active ingredient| = *" :error :not-supported}
    ;; reverse flag inside an attribute group — cannot be faithfully represented
@@ -893,6 +890,14 @@
                     "< 27658006: { << 127489000 = << 372687004, << 127489000 != << 105590001 }")]
       (is (not (results 392259005))
           "Amoxicillin is a subtype of Substance, so grouped != << Substance must not match")))
+  (testing "Disjunction and nesting within a group"
+    (let [ids #(hermes/ecl->concept-ids *svc* %)]
+      (is (= (ids "< 27658006: { << 127489000 = << 372687004 OR 1142135004 = #125 }")
+             (ids "< 27658006: { << 127489000 = << 372687004 } OR { 1142135004 = #125 }")))
+      (is (= (ids "< 27658006: { (<< 127489000 = << 372687004, 1142135004 = #125) }")
+             (ids "< 27658006: { << 127489000 = << 372687004, 1142135004 = #125 }")))
+      (is (= (ids "< 27658006: { (<< 127489000 = << 372687004, 1142135004 = #125) OR 1142135004 = #875 }")
+             (ids "< 27658006: { << 127489000 = << 372687004, 1142135004 = #125 } OR { 1142135004 = #875 }")))))
   (testing "A group refinement composes with AND, MINUS and OR"
     (let [ids   #(hermes/ecl->concept-ids *svc* %)
           group "(< 763158003 : { << 127489000 = << 372687004, 1142135004 > #250 })"
@@ -1345,6 +1350,21 @@
                [[:in #{762949000} #{372687004}]
                 [:= #{1142135004} 125.0]]))
         "Constraints split across groups must not be combined"))
+  (testing "Disjunction and nesting within a group"
+    (is (ecl/group-constraints-satisfied? test-properties
+          [[:or [:in #{762949000} #{100000102}] [:= #{1142135004} 125.0]]])
+        "Group 2 satisfies the second operand")
+    (is (not (ecl/group-constraints-satisfied? test-properties
+               [[:or [:in #{762949000} #{100000102}] [:= #{1142135004} 999.0]]]))
+        "No group satisfies either operand")
+    (is (ecl/group-constraints-satisfied? test-properties
+          [[:or [:and [:in #{762949000} #{372687004}] [:= #{1142135004} 875.0]]
+                [:in #{762949000} #{100000102}]]])
+        "Group 1 satisfies the nested conjunction")
+    (is (not (ecl/group-constraints-satisfied? test-properties
+               [[:or [:and [:in #{762949000} #{372687004}] [:= #{1142135004} 125.0]]
+                     [:in #{762949000} #{100000102}]]]))
+        "A nested conjunction must be satisfied within one group"))
   (testing "Numeric ordering on non-numeric concrete values throws"
     (is (thrown? ClassCastException
           (ecl/group-constraints-satisfied?

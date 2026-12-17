@@ -729,38 +729,45 @@
 (defn constraint-satisfied?
   "Does a single group's properties satisfy a constraint?
   `group-props` is {type-id #{values}} for one group.
-  `constraint` is [op attribute-ids value]. `attribute-ids` may be the
-  keyword `:wildcard` meaning 'any allowed wildcard attribute'; when present,
-  `wildcard-attribute-types` restricts which group types are considered.
-  Without `wildcard-attribute-types`, `:wildcard` matches any type in the
-  group (a tighter restriction from callers is recommended to honour
-  ECL §8.5)."
+  `constraint` is one of:
+  - [op attribute-ids value]. `attribute-ids` may be the keyword `:wildcard`
+    meaning 'any allowed wildcard attribute'; when present,
+    `wildcard-attribute-types` restricts which group types are considered.
+    Without `wildcard-attribute-types`, `:wildcard` matches any type in the
+    group (a tighter restriction from callers is recommended to honour
+    ECL §8.5).
+  - [:and & constraints], satisfied when every constraint is
+  - [:or & constraints], satisfied when any constraint is"
   ([group-props constraint]
    (constraint-satisfied? group-props nil constraint))
-  ([group-props wildcard-attribute-types [op attribute-ids value]]
-   (let [actuals (if (= :wildcard attribute-ids)
-                   (into #{} cat (vals (if wildcard-attribute-types
-                                         (select-keys group-props wildcard-attribute-types)
-                                         group-props)))
-                   (into #{} (mapcat #(get group-props %)) attribute-ids))]
-     (case op
-       :in     (boolean (some value actuals))
-       ;; ECL '!=' is existential rather than vacuous: the attribute must exist,
-       ;; and at least one value in the group must fall outside the target set.
-       ;; Absence is expressed separately with cardinality, e.g. [0..0].
-       :not-in (boolean (some #(not (value %)) actuals))
-       :minus  (boolean (some #(not (value %)) actuals))
-       :*      (boolean (seq actuals))
-       (let [parsed (keep parse-concrete-value actuals)]
-         (case op
-           :=  (boolean (some #(= % value) parsed))
-           :!= (boolean (some #(not= % value) parsed))
-           (let [v (double value)]                         ;; numeric comparisons only
-             (case op
-               :>  (boolean (some #(> (double %) v) parsed))
-               :<  (boolean (some #(< (double %) v) parsed))
-               :>= (boolean (some #(>= (double %) v) parsed))
-               :<= (boolean (some #(<= (double %) v) parsed))))))))))
+  ([group-props wildcard-attribute-types [op & operands]]
+   (case op
+     :and (every? #(constraint-satisfied? group-props wildcard-attribute-types %) operands)
+     :or  (boolean (some #(constraint-satisfied? group-props wildcard-attribute-types %) operands))
+     (let [[attribute-ids value] operands
+           actuals (if (= :wildcard attribute-ids)
+                     (into #{} cat (vals (if wildcard-attribute-types
+                                           (select-keys group-props wildcard-attribute-types)
+                                           group-props)))
+                     (into #{} (mapcat #(get group-props %)) attribute-ids))]
+       (case op
+         :in     (boolean (some value actuals))
+         ;; ECL '!=' is existential rather than vacuous: the attribute must exist,
+         ;; and at least one value in the group must fall outside the target set.
+         ;; Absence is expressed separately with cardinality, e.g. [0..0].
+         :not-in (boolean (some #(not (value %)) actuals))
+         :minus  (boolean (some #(not (value %)) actuals))
+         :*      (boolean (seq actuals))
+         (let [parsed (keep parse-concrete-value actuals)]
+           (case op
+             :=  (boolean (some #(= % value) parsed))
+             :!= (boolean (some #(not= % value) parsed))
+             (let [v (double value)]                       ;; numeric comparisons only
+               (case op
+                 :>  (boolean (some #(> (double %) v) parsed))
+                 :<  (boolean (some #(< (double %) v) parsed))
+                 :>= (boolean (some #(>= (double %) v) parsed))
+                 :<= (boolean (some #(<= (double %) v) parsed)))))))))))
 
 (s/def ::group-operator #{:in :not-in :minus :* := :!= :> :< :>= :<=})
 (s/def ::group-constraint-value
@@ -773,9 +780,11 @@
   (s/or :wildcard #{:wildcard}
         :ids      (s/every :info.snomed.Concept/id :kind set?)))
 (s/def ::group-constraint
-  (s/tuple ::group-operator
-           ::group-constraint-attribute-ids
-           ::group-constraint-value))
+  (s/or :attribute (s/cat :op ::group-operator
+                          :attribute-ids ::group-constraint-attribute-ids
+                          :value ::group-constraint-value)
+        :compound  (s/cat :op #{:and :or}
+                          :constraints (s/+ ::group-constraint))))
 
 (s/fdef group-constraints-satisfied?
   :args (s/cat :properties map?
@@ -789,7 +798,8 @@
   `wildcard-attribute-types`, when supplied, is the allowed set of type-ids
   beneath 246061005 |Attribute|, excluding 116680003 |Is a|. It restricts
   which group types are considered for `:wildcard` constraints.
-  `constraints` is a coll of [op attribute-ids value] tuples where:
+  `constraints` is a coll of constraints as for [[constraint-satisfied?]].
+  In a constraint of [op attribute-ids value]:
   - op is a keyword: :in, :not-in, :minus, :*, :=, :!=, :>, :<, :>=, :<=
   - attribute-ids is a set of type concept IDs, or the keyword `:wildcard`
   - value is a set of concept IDs (for :in/:not-in/:minus), nil (for :*),
@@ -803,8 +813,13 @@
               (every? #(constraint-satisfied? group-props wildcard-attribute-types %) constraints)))
           properties))))
 
-(defn wildcard-constraint? [[_ attribute-ids _]]
-  (= :wildcard attribute-ids))
+(defn wildcard-constraint?
+  "Does the constraint, or any constraint nested within it, use the
+  `:wildcard` attribute name?"
+  [[op & operands]]
+  (if (#{:and :or} op)
+    (boolean (some wildcard-constraint? operands))
+    (= :wildcard (first operands))))
 
 (s/fdef concept-satisfies-group-constraints?
   :args (s/cat :ctx ::ctx
@@ -1124,52 +1139,62 @@
       (throw (ex-info "unsupported attribute operator within an ECL attribute group"
                       {:error :not-supported, :s (zx/text loc), :reason :unknown-operator-in-group})))))
 
-(defn extract-group-constraints
-  "Extract constraint tuples from an eclAttributeSet within a group.
-  Returns a vector of [op attribute-ids value] tuples for a flat conjunction.
-  Throws with a specific `:reason` when the set uses syntax that cannot be
-  faithfully represented by the current same-group evaluator (disjunction,
-  nesting, reverse attributes)."
+(declare extract-group-constraints)
+
+(defn extract-subattribute-set-constraint
+  "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\"
+  Extract a group constraint from a subAttributeSet XML node within a group:
+  that of its attribute, or [:and & constraints] for a bracketed set."
   [ctx loc]
-  (let [has-disjunction? (zx/xml1-> loc :disjunctionAttributeSet)
-        first-sub (zx/xml1-> loc :subAttributeSet)
-        conjunction-subs (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet)
-        all-subs (cons first-sub conjunction-subs)]
-    (cond
-      has-disjunction?
-      (throw (ex-info "disjunction (OR) within an ECL attribute group is not supported"
-                      {:error :not-supported, :s (zx/text loc), :reason :disjunction-in-group}))
-      (not (every? #(zx/xml1-> % :eclAttribute) all-subs))
-      (throw (ex-info "nested attribute sets within an ECL attribute group are not supported"
-                      {:error :not-supported, :s (zx/text loc), :reason :nested-attribute-set-in-group}))
-      :else
-      (mapv #(extract-attribute-constraint ctx (zx/xml1-> % :eclAttribute)) all-subs))))
+  (if-let [attribute (zx/xml1-> loc :eclAttribute)]
+    (extract-attribute-constraint ctx attribute)
+    (into [:and] (extract-group-constraints ctx (zx/xml1-> loc :eclAttributeSet)))))
+
+(defn extract-group-constraints
+  "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]
+  Extract group constraints from an eclAttributeSet XML node within a group.
+  Returns a vector of constraints for use with [[group-constraints-satisfied?]]:
+  one for each operand of a conjunction, or a single [:or & constraints] for
+  a disjunction."
+  [ctx loc]
+  (let [conjunction (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet)
+        disjunction (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet)
+        constraints (mapv #(extract-subattribute-set-constraint ctx %)
+                          (cons (zx/xml1-> loc :subAttributeSet) (concat conjunction disjunction)))]
+    (if (seq disjunction)
+      [(into [:or] constraints)]
+      constraints)))
 
 (defn prefilter-for-constraint
-  "Build a broad Lucene prefilter for a single same-group constraint.
+  "Build a broad Lucene prefilter for a single same-group constraint, or for
+  a conjunction or disjunction of constraints.
   Negative expression operators are reduced to attribute-presence checks to
   avoid concept-level false negatives before the store-level group validator.
   When `attribute-ids` is `:wildcard`, use store-projected queries instead
   of per-attribute OR disjunctions to avoid Lucene's maxClauseCount."
-  [ctx [op attribute-ids value]]
-  (if (= :wildcard attribute-ids)
-    (case op
-      :in (q-wildcard-attribute-in-set ctx value)
-      (throw (ex-info (str "grouped `" (name op) "` with wildcard attribute name not supported — would require iterating every concept")
-                      {:error :not-supported, :op op})))
-    (let [presence-query (q-or-or-none
-                          (map #(search/q-attribute-count % 1 Integer/MAX_VALUE) attribute-ids))]
-      (case op
-        :in  (q-or-or-none (map #(search/q-attribute-in-set % value) attribute-ids))
-        :not-in presence-query
-        :minus  presence-query
-        :*      presence-query
-        :=   (q-or-or-none (map #(search/q-concrete= % value) attribute-ids))
-        :!=  (q-or-or-none (map #(search/q-concrete!= % value) attribute-ids))
-        :>   (q-or-or-none (map #(search/q-concrete> % value) attribute-ids))
-        :<   (q-or-or-none (map #(search/q-concrete< % value) attribute-ids))
-        :>=  (q-or-or-none (map #(search/q-concrete>= % value) attribute-ids))
-        :<=  (q-or-or-none (map #(search/q-concrete<= % value) attribute-ids))))))
+  [ctx [op & operands]]
+  (case op
+    :and (search/q-and (map #(prefilter-for-constraint ctx %) operands))
+    :or  (search/q-or (map #(prefilter-for-constraint ctx %) operands))
+    (let [[attribute-ids value] operands]
+      (if (= :wildcard attribute-ids)
+        (case op
+          :in (q-wildcard-attribute-in-set ctx value)
+          (throw (ex-info (str "grouped `" (name op) "` with wildcard attribute name not supported — would require iterating every concept")
+                          {:error :not-supported, :op op})))
+        (let [presence-query (q-or-or-none
+                              (map #(search/q-attribute-count % 1 Integer/MAX_VALUE) attribute-ids))]
+          (case op
+            :in  (q-or-or-none (map #(search/q-attribute-in-set % value) attribute-ids))
+            :not-in presence-query
+            :minus  presence-query
+            :*      presence-query
+            :=   (q-or-or-none (map #(search/q-concrete= % value) attribute-ids))
+            :!=  (q-or-or-none (map #(search/q-concrete!= % value) attribute-ids))
+            :>   (q-or-or-none (map #(search/q-concrete> % value) attribute-ids))
+            :<   (q-or-or-none (map #(search/q-concrete< % value) attribute-ids))
+            :>=  (q-or-or-none (map #(search/q-concrete>= % value) attribute-ids))
+            :<=  (q-or-or-none (map #(search/q-concrete<= % value) attribute-ids))))))))
 
 (defn prefilter-for-group
   "Build a safe broad prefilter for a whole same-group conjunction of constraints."
