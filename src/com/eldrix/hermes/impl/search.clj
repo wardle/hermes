@@ -26,13 +26,15 @@
            (org.apache.lucene.analysis Analyzer)
            (org.apache.lucene.document Document DoubleField TextField Field$Store StoredField LongPoint StringField DoubleDocValuesField NumericDocValuesField IntPoint)
            (org.apache.lucene.index Term IndexWriter IndexWriterConfig DirectoryReader IndexWriterConfig$OpenMode IndexReader
-                                    LeafReaderContext PointValues PointValues$IntersectVisitor PointValues$Relation)
+                                    LeafReader LeafReaderContext NumericDocValues StoredFields
+                                    PointValues PointValues$IntersectVisitor PointValues$Relation)
            (org.apache.lucene.search IndexSearcher MatchNoDocsQuery TermQuery FuzzyQuery BooleanClause$Occur PrefixQuery
-                                     BooleanQuery$Builder DoubleValuesSource Query ScoreDoc WildcardQuery
+                                     BooleanQuery$Builder ConstantScoreQuery DoubleValues DoubleValuesSource Query ScoreDoc WildcardQuery
                                      MatchAllDocsQuery BooleanQuery BooleanClause)
            (org.apache.lucene.store FSDirectory)
-           (org.apache.lucene.queries.function FunctionScoreQuery)
-           (java.util Collection)))
+           (org.apache.lucene.queries.function FunctionMatchQuery FunctionScoreQuery)
+           (java.util Collection HashMap Set)
+           (java.util.function DoublePredicate)))
 
 (set! *warn-on-reflection* true)
 
@@ -497,6 +499,56 @@ items."
   "Returns a query that will return documents for the concepts specified."
   [^Collection concept-ids]
   (LongPoint/newSetQuery "concept-id" concept-ids))
+
+(defn concept-id-reader
+  "Return a function of a document id in `reader` that returns the concept
+  identifier of that document. Reads the `concept-id` NumericDocValues when
+  the index has them, otherwise StoredFields. Document ids must be passed in
+  increasing order."
+  [^LeafReader reader]
+  (if-let [^NumericDocValues ndv (.getNumericDocValues reader "concept-id")]
+    (fn [doc]
+      (let [doc (int doc)
+            current (.docID ndv)]
+        (when (= doc (if (< current doc) (.advance ndv doc) current))
+          (.longValue ndv))))
+    (let [^StoredFields sf (.storedFields reader)
+          ^Set fields #{"concept-id"}]
+      (fn [doc]
+        (.numericValue (.getField (.document sf (int doc) fields) "concept-id"))))))
+
+(defn q-concept-predicate
+  "A constant-score query for documents matching `prefilter` whose concept
+  satisfies `pred`, a function of a concept identifier. `pred` runs as a
+  Lucene two-phase check with a high match cost: only for documents that
+  match every cheaper clause of the query, and at most once per concept in
+  each index segment."
+  ^Query [^Query prefilter pred]
+  (let [source (proxy [DoubleValuesSource] []
+                 (getValues [^LeafReaderContext leaf _scores]
+                   (let [concept-id-at (concept-id-reader (.reader leaf))
+                         memo (HashMap.)
+                         ^doubles value (double-array 1)]
+                     (proxy [DoubleValues] []
+                       (advanceExact [doc]
+                         (if-let [concept-id (concept-id-at doc)]
+                           (let [satisfied (if (.containsKey memo concept-id)
+                                             (.get memo concept-id)
+                                             (let [r (boolean (pred concept-id))]
+                                               (.put memo concept-id r)
+                                               r))]
+                             (aset value 0 (if satisfied 1.0 0.0))
+                             true)
+                           false))
+                       (doubleValue [] (aget value 0)))))
+                 (needsScores [] false)
+                 (rewrite [_] this)
+                 (isCacheable [_] false)
+                 (equals [o] (identical? this o))
+                 (hashCode [] (System/identityHashCode this))
+                 (toString [] "concept-predicate"))
+        satisfied? (reify DoublePredicate (test [_ x] (== 1.0 x)))]
+    (ConstantScoreQuery. (q-and [prefilter (FunctionMatchQuery. source satisfied? (float 1000))]))))
 
 (defn q-description-id
   "Returns a query to return the document with the given `description-id`."

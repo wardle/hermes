@@ -910,6 +910,18 @@
           incl-q              incl-q
           :else               (search/q-match-none))))))
 
+(defn q-concepts-satisfying
+  "A query for the concepts matching `prefilter` that satisfy `pred`, a
+  function of a concept id that runs as the query is evaluated. Unless it
+  matches all documents, `prefilter` is realised to concept ids now, so it adds
+  a single clause to the query however many clauses it has."
+  [ctx prefilter pred]
+  (search/q-concept-predicate
+   (if (search/q-match-all? prefilter)
+     prefilter
+     (search/q-concept-ids (realise-concept-ids ctx prefilter)))
+   pred))
+
 (defn parse-attribute-not-equals
   "Handle `A != S` at the concept level. ECL §6.5 requires an existential
   check: a matching concept must have at least one value for A, and at
@@ -917,9 +929,8 @@
   wrongly exclude concepts with both in-range and out-of-range values, and
   wrongly include concepts with no such attribute. We split candidates
   with Lucene into those confirmable trivially (has A but no raw value in
-  S) vs those needing a store check, and validate only the latter.
-  `base-query`, when supplied, narrows the candidate set."
-  [ctx base-query cardinality reverse-flag? attribute-concept-ids loc]
+  S) vs those needing a store check, and validate only the latter."
+  [ctx cardinality reverse-flag? attribute-concept-ids loc]
   (cond
     (and cardinality (zero? (:min-value cardinality)) (zero? (:max-value cardinality)))
     (throw (ex-info "[0..0] cardinality with != not yet supported (requires universal quantification)"
@@ -942,30 +953,27 @@
                           (map #(search/q-attribute-count % 1 Integer/MAX_VALUE) attribute-concept-ids))
           has-target-query (q-or-or-none
                             (map #(search/q-attribute-in-set % target-ids) attribute-concept-ids))
-          narrow #(if base-query (search/q-and [base-query %]) %)
           ;; Candidates split into:
           ;;  definitely-match — has attr but no raw value in target → all values
           ;;                     outside target → satisfies != trivially
           ;;  maybe-match      — has attr AND at least one value in target →
-          ;;                     could also have a non-target value; needs store check
-          definitely-match-query (search/q-not (narrow presence-query) has-target-query)
-          maybe-match-ids (realise-concept-ids ctx (narrow (search/q-and [presence-query has-target-query])))
-          validated-maybe (into #{}
-                                (filter #(concept-satisfies-ungrouped-constraint?
-                                          ctx % constraint))
-                                maybe-match-ids)]
-      (search/q-or [definitely-match-query (search/q-concept-ids validated-maybe)]))))
+          ;;                     could also have a non-target value; needs store check.
+          ;;                     One distinct value of a single attribute, in the
+          ;;                     target, leaves no value outside it.
+          definitely-match-query (search/q-not presence-query has-target-query)
+          maybe-match-query (q-concepts-satisfying
+                             ctx
+                             (if (= 1 (count attribute-ids))
+                               (search/q-and [has-target-query (search/q-attribute-count (first attribute-ids) 2 Integer/MAX_VALUE)])
+                               (search/q-and [presence-query has-target-query]))
+                             #(concept-satisfies-ungrouped-constraint? ctx % constraint))]
+      (search/q-or [definitely-match-query maybe-match-query]))))
 
 (defn parse-ecl-attribute
   "1.5: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws QM stringValue QM / booleanComparisonOperator ws booleanValue)
 
-   2.0: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws (typedSearchTerm / typedSearchTermSet) / booleanComparisonOperator ws booleanValue)
-
-  `base-query` is an optional Lucene query representing the outer subexpression
-  constraint (e.g. `< 19829001`). When present, it narrows the candidate set for
-  two-phase validators (expression `!=`), avoiding materialisation of all
-  concepts with the attribute across the entire terminology.\n"
-  [ctx base-query loc]
+   2.0: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws (typedSearchTerm / typedSearchTermSet) / booleanComparisonOperator ws booleanValue)"
+  [ctx loc]
   (let [cardinality (zx/xml1-> loc :cardinality parse-cardinality)
         reverse-flag? (zx/xml1-> loc :reverseFlag zx/text)
         ecl-attribute-name (zx/xml1-> loc :eclAttributeName :subExpressionConstraint #(parse-subexpression-constraint ctx %))
@@ -992,7 +1000,7 @@
                  (when wildcard?
                    (throw (ex-info "`* != V` with wildcard attribute name not supported — would require iterating every concept"
                                    {:error :not-supported, :s (zx/text loc)})))
-                 (parse-attribute-not-equals ctx base-query cardinality reverse-flag? attribute-concept-ids loc))
+                 (parse-attribute-not-equals ctx cardinality reverse-flag? attribute-concept-ids loc))
           (throw (ex-info (str "unsupported expression operator " expression-operator) {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
 
         numeric-operator
@@ -1021,9 +1029,9 @@
 
 (defn parse-subattribute-set
   "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\""
-  [ctx base-query loc]
-  (let [ecl-attribute (zx/xml1-> loc :eclAttribute #(parse-ecl-attribute ctx base-query %))
-        ecl-attribute-set (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx base-query %))]
+  [ctx loc]
+  (let [ecl-attribute (zx/xml1-> loc :eclAttribute #(parse-ecl-attribute ctx %))
+        ecl-attribute-set (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx %))]
     (cond
       (and ecl-attribute ecl-attribute-set)
       (search/q-and [ecl-attribute ecl-attribute-set])
@@ -1033,10 +1041,10 @@
 
 (defn parse-ecl-attribute-set
   "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]"
-  [ctx base-query loc]
-  (let [subattribute-set (zx/xml1-> loc :subAttributeSet #(parse-subattribute-set ctx base-query %))
-        conjunction-attribute-set (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx base-query %))
-        disjunction-attribute-set (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx base-query %))]
+  [ctx loc]
+  (let [subattribute-set (zx/xml1-> loc :subAttributeSet #(parse-subattribute-set ctx %))
+        conjunction-attribute-set (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))
+        disjunction-attribute-set (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))]
     (cond
       (and subattribute-set (seq conjunction-attribute-set))
       (search/q-and (conj conjunction-attribute-set subattribute-set))
@@ -1172,31 +1180,24 @@
   "eclAttributeGroup = [\"[\" cardinality \"]\" ws] \"{\" ws eclAttributeSet ws \"}\"
   Enforces same-group matching: all attributes within { } must be satisfied
   by a single relationship group. Uses a safe broad Lucene pre-filter, then
-  validates against the raw grouped relationship data from the store.
+  validates each candidate against the raw grouped relationship data from the
+  store.
 
   Fail closed if the group uses syntax that this evaluator cannot preserve.
   Returning the raw Lucene attribute query here would silently degrade to
   cross-group semantics, and for grouped '!=' would also introduce false
-  negatives, which is worse than rejecting the expression.
-
-  `base-query` is an optional Lucene query narrowing the candidate set."
-  [ctx base-query loc]
+  negatives, which is worse than rejecting the expression."
+  [ctx loc]
   (when-let [cardinality (zx/xml1-> loc :cardinality parse-cardinality)]
     (throw (ex-info "cardinality in ECL attribute groups not yet implemented."
                     {:error       :not-supported
                      :s           (zx/text loc)
                      :cardinality cardinality})))
   (try
-    (let [attr-set-loc (zx/xml1-> loc :eclAttributeSet)
-          group-constraints (extract-group-constraints ctx attr-set-loc)
-          broad-query (prefilter-for-group ctx group-constraints)
-          candidate-query (if base-query (search/q-and [base-query broad-query]) broad-query)
-          candidate-ids (realise-concept-ids ctx candidate-query)
-          wildcard-attribute-types (wildcard-attribute-types-for-constraints ctx group-constraints)
-          validated-ids (into #{}
-                              (filter #(concept-satisfies-group-constraints? ctx wildcard-attribute-types % group-constraints))
-                              candidate-ids)]
-      (search/q-concept-ids validated-ids))
+    (let [group-constraints (extract-group-constraints ctx (zx/xml1-> loc :eclAttributeSet))
+          prefilter (prefilter-for-group ctx group-constraints)
+          wildcard-attribute-types (wildcard-attribute-types-for-constraints ctx group-constraints)]
+      (q-concepts-satisfying ctx prefilter #(concept-satisfies-group-constraints? ctx wildcard-attribute-types % group-constraints)))
     (catch IndexSearcher$TooManyClauses e
       (throw (ex-info "attribute name matches too many relationship types to evaluate; use a narrower attribute name"
                       {:error :not-supported
@@ -1206,10 +1207,10 @@
 
 (defn parse-sub-refinement
   "subRefinement = eclAttributeSet / eclAttributeGroup / \"(\" ws eclRefinement ws \")\"\n"
-  [ctx base-query loc]
-  (or (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx base-query %))
-      (zx/xml1-> loc :eclAttributeGroup #(parse-ecl-attribute-group ctx base-query %))
-      (zx/xml1-> loc :eclRefinement #(parse-ecl-refinement ctx base-query %))))
+  [ctx loc]
+  (or (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx %))
+      (zx/xml1-> loc :eclAttributeGroup #(parse-ecl-attribute-group ctx %))
+      (zx/xml1-> loc :eclRefinement #(parse-ecl-refinement ctx %))))
 
 (defn mixed-connectives?
   "Does the eclRefinement at `loc` join its sub-refinements with one
@@ -1227,13 +1228,13 @@
 
 (defn parse-ecl-refinement
   "subRefinement ws [conjunctionRefinementSet / disjunctionRefinementSet]"
-  [ctx base-query loc]
+  [ctx loc]
   (when (mixed-connectives? loc)
     (throw (ex-info "conjunction and disjunction in a refinement must be disambiguated with brackets"
                     {:error :syntax-error, :s (zx/text loc)})))
-  (let [sub-refinement (zx/xml1-> loc :subRefinement #(parse-sub-refinement ctx base-query %))
-        conjunction-refinement-set (zx/xml-> loc :conjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx base-query %))
-        disjunction-refinement-set (zx/xml-> loc :disjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx base-query %))]
+  (let [sub-refinement (zx/xml1-> loc :subRefinement #(parse-sub-refinement ctx %))
+        conjunction-refinement-set (zx/xml-> loc :conjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx %))
+        disjunction-refinement-set (zx/xml-> loc :disjunctionRefinementSet :subRefinement #(parse-sub-refinement ctx %))]
     (cond
       (and sub-refinement (seq conjunction-refinement-set))
       (search/q-and (conj conjunction-refinement-set sub-refinement))
@@ -1724,7 +1725,7 @@
 (defn parse-refined-expression-constraint
   [ctx loc]
   (let [subexpression (zx/xml1-> loc :subExpressionConstraint #(parse-subexpression-constraint ctx %))
-        ecl-refinement (zx/xml1-> loc :eclRefinement #(parse-ecl-refinement ctx subexpression %))]
+        ecl-refinement (zx/xml1-> loc :eclRefinement #(parse-ecl-refinement ctx %))]
     (search/q-and [subexpression ecl-refinement])))
 
 (defn parse-expression-constraint

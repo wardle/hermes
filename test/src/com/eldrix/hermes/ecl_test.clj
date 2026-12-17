@@ -892,7 +892,17 @@
     (let [results (hermes/ecl->concept-ids *svc*
                     "< 27658006: { << 127489000 = << 372687004, << 127489000 != << 105590001 }")]
       (is (not (results 392259005))
-          "Amoxicillin is a subtype of Substance, so grouped != << Substance must not match"))))
+          "Amoxicillin is a subtype of Substance, so grouped != << Substance must not match")))
+  (testing "A group refinement composes with AND, MINUS and OR"
+    (let [ids   #(hermes/ecl->concept-ids *svc* %)
+          group "(< 763158003 : { << 127489000 = << 372687004, 1142135004 > #250 })"
+          x     (ids "< 27658006")
+          g     (ids group)]
+      (is (seq (set/intersection x g)) "precondition: some amoxicillin products match the group")
+      (is (= (set/intersection x g) (ids (str "< 27658006 AND " group))))
+      (is (= (set/difference x g) (ids (str "< 27658006 MINUS " group))))
+      (is (= (set/union (ids "<< 24700007") (set/intersection x g))
+             (ids (str "<< 24700007 OR (< 27658006 AND " group ")")))))))
 
 (deftest ^:live test-ungrouped-not-equals-existential
   (testing "Ungrouped != is existential: concept must have the attribute, with at least one value outside the target set"
@@ -960,7 +970,15 @@
   (testing "!= AND = finds multi-ingredient products"
     (let [results (hermes/ecl->concept-ids *svc*
                     "< 27658006 : << 127489000 = << 372687004 AND << 127489000 != << 372687004")]
-      (is (results 392259005)))))
+      (is (results 392259005))))
+  (testing "!= composes with AND and MINUS"
+    (let [ids     #(hermes/ecl->concept-ids *svc* %)
+          refined "(< 763158003 : << 127489000 != << 372687004)"
+          x       (ids "< 27658006")
+          ne      (ids refined)]
+      (is (seq (set/intersection x ne)) "precondition: some amoxicillin products have another ingredient")
+      (is (= (set/intersection x ne) (ids (str "< 27658006 AND " refined))))
+      (is (= (set/difference x ne) (ids (str "< 27658006 MINUS " refined)))))))
 
 (deftest ^:live test-base-query-narrowing-correctness
   (let [narrow (hermes/ecl->concept-ids *svc*
@@ -1070,7 +1088,14 @@
       (is (= :not-supported
              (try (hermes/ecl->concept-ids *svc* ecl)
                   nil
-                  (catch clojure.lang.ExceptionInfo e (:error (ex-data e)))))))))
+                  (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))))
+  (testing "refinements that each fit within the clause limit can be combined"
+    ;; `<< 762705008` resolves to over a hundred types, so eight groups
+    ;; together exceed maxClauseCount, though each alone does not
+    (let [ecl (apply str "< 27658006 : "
+                     (interpose ", " (map #(str "{ << 762705008 = << " % " }")
+                                          [372687004 395938000 387517004 387458008 387207008 373254001 387362001 386849001])))]
+      (is (set? (hermes/ecl->concept-ids *svc* ecl))))))
 
 (deftest ^:live test-allowed-wildcard-attribute-types
   (let [types (ecl/allowed-wildcard-attribute-types *svc*)]
