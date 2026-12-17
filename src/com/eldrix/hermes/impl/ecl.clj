@@ -892,14 +892,15 @@
                :constraint ::group-constraint))
 (defn ungrouped-constraint-satisfied?
   "Does the concept satisfy an ungrouped constraint?
-  For ungrouped refinements, the constraint is evaluated across ALL
-  relationships of the concept (all groups including group 0). This differs
-  from grouped evaluation where all constraints must be met within a single
-  non-zero group. `properties` is {group-id {type-id #{values}}} as from
-  [[store/properties]]. `constraint` is [op attribute-ids value]."
+  For ungrouped refinements, the values matching the constraint are counted
+  in every relationship group, including group 0, and the total must be within
+  the cardinality of the constraint. This differs from grouped evaluation
+  where all constraints must be met within a single non-zero group.
+  `properties` is {group-id {type-id #{values}}} as from [[store/properties]].
+  `constraint` is [op attribute-ids value] or [op attribute-ids value cardinality]."
   [properties constraint]
-  (let [merged-props (apply merge-with into (vals properties))]
-    (constraint-satisfied? merged-props constraint)))
+  (within-cardinality? constraint
+                       (transduce (map #(constraint-match-count % nil constraint)) + (vals properties))))
 
 (s/fdef concept-satisfies-ungrouped-constraint?
   :args (s/cat :ctx ::ctx
@@ -964,151 +965,6 @@
           (and incl-q excl-q) (search/q-not incl-q excl-q)
           incl-q              incl-q
           :else               (search/q-match-none))))))
-
-(defn q-concepts-satisfying
-  "A query for the concepts matching `prefilter` that satisfy `pred`, a
-  function of a concept id that runs as the query is evaluated. Unless it
-  matches all documents, `prefilter` is realised to concept ids now, so it adds
-  a single clause to the query however many clauses it has."
-  [ctx prefilter pred]
-  (search/q-concept-predicate
-   (if (search/q-match-all? prefilter)
-     prefilter
-     (search/q-concept-ids (realise-concept-ids ctx prefilter)))
-   pred))
-
-(defn parse-attribute-not-equals
-  "Handle `A != S` at the concept level. ECL §6.5 requires an existential
-  check: a matching concept must have at least one value for A, and at
-  least one such value must not be in S. Plain Lucene negation would
-  wrongly exclude concepts with both in-range and out-of-range values, and
-  wrongly include concepts with no such attribute. We split candidates
-  with Lucene into those confirmable trivially (has A but no raw value in
-  S) vs those needing a store check, and validate only the latter."
-  [ctx cardinality reverse-flag? attribute-concept-ids loc]
-  (cond
-    (and cardinality (zero? (:min-value cardinality)) (zero? (:max-value cardinality)))
-    (throw (ex-info "[0..0] cardinality with != not yet supported (requires universal quantification)"
-                    {:error :not-supported, :s (zx/text loc)}))
-
-    cardinality
-    (throw (ex-info "cardinality with != not yet supported"
-                    {:error :not-supported, :s (zx/text loc)}))
-
-    reverse-flag?
-    (throw (ex-info "reverse flag with != not yet supported"
-                    {:error :not-supported, :s (zx/text loc)}))
-
-    :else
-    (let [sub-expr (zx/xml1-> loc :subExpressionConstraint #(parse-subexpression-constraint ctx %))
-          target-ids (realise-concept-ids ctx sub-expr)
-          attribute-ids (set attribute-concept-ids)
-          constraint [:not-in attribute-ids target-ids]
-          presence-query (q-or-or-none
-                          (map #(search/q-attribute-count % 1 Integer/MAX_VALUE) attribute-concept-ids))
-          has-target-query (q-or-or-none
-                            (map #(search/q-attribute-in-set % target-ids) attribute-concept-ids))
-          ;; Candidates split into:
-          ;;  definitely-match — has attr but no raw value in target → all values
-          ;;                     outside target → satisfies != trivially
-          ;;  maybe-match      — has attr AND at least one value in target →
-          ;;                     could also have a non-target value; needs store check.
-          ;;                     One distinct value of a single attribute, in the
-          ;;                     target, leaves no value outside it.
-          definitely-match-query (search/q-not presence-query has-target-query)
-          maybe-match-query (q-concepts-satisfying
-                             ctx
-                             (if (= 1 (count attribute-ids))
-                               (search/q-and [has-target-query (search/q-attribute-count (first attribute-ids) 2 Integer/MAX_VALUE)])
-                               (search/q-and [presence-query has-target-query]))
-                             #(concept-satisfies-ungrouped-constraint? ctx % constraint))]
-      (search/q-or [definitely-match-query maybe-match-query]))))
-
-(defn parse-ecl-attribute
-  "1.5: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws QM stringValue QM / booleanComparisonOperator ws booleanValue)
-
-   2.0: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws (typedSearchTerm / typedSearchTermSet) / booleanComparisonOperator ws booleanValue)"
-  [ctx loc]
-  (let [cardinality (zx/xml1-> loc :cardinality parse-cardinality)
-        reverse-flag? (zx/xml1-> loc :reverseFlag zx/text)
-        ecl-attribute-name (zx/xml1-> loc :eclAttributeName :subExpressionConstraint #(parse-subexpression-constraint ctx %))
-        expression-operator (zx/xml1-> loc :expressionComparisonOperator zx/text)
-        numeric-operator (zx/xml1-> loc :numericComparisonOperator zx/text)
-        string-operator (zx/xml1-> loc :stringComparisonOperator zx/text)
-        boolean-operator (zx/xml1-> loc :booleanComparisonOperator zx/text)
-        ;; A wildcard `*` attribute name would otherwise realise thousands of
-        ;; ids and blow past BooleanQuery's maxClauseCount on downstream
-        ;; OR-per-id clauses; dispatch that case to a store-projection path.
-        attribute-ids (resolve-attribute-ids ctx ecl-attribute-name (boolean expression-operator))
-        wildcard? (= :wildcard attribute-ids)
-        attribute-concept-ids (when-not wildcard? attribute-ids)]
-    (when-not (or wildcard? (seq attribute-concept-ids))
-      (throw (ex-info "attribute expression resulted in no valid attributes" {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
-    (try
-      (cond
-        expression-operator
-        (case expression-operator
-          "=" (if wildcard?
-                (parse-wildcard-attribute-equals ctx cardinality reverse-flag? loc)
-                (parse-attribute--expression ctx cardinality reverse-flag? attribute-concept-ids loc))
-          "!=" (do
-                 (when wildcard?
-                   (throw (ex-info "`* != V` with wildcard attribute name not supported — would require iterating every concept"
-                                   {:error :not-supported, :s (zx/text loc)})))
-                 (parse-attribute-not-equals ctx cardinality reverse-flag? attribute-concept-ids loc))
-          (throw (ex-info (str "unsupported expression operator " expression-operator) {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
-
-        numeric-operator
-        (if wildcard?
-          (throw (ex-info "numeric comparison with wildcard attribute name not supported; use an explicit attribute"
-                          {:error :not-supported, :s (zx/text loc), :operator numeric-operator}))
-          (let [v (Double/parseDouble (zx/xml1-> loc :numericValue zx/text))
-                op (concrete-numeric-comparison-ops numeric-operator)]
-            (search/q-or (map (fn [type-id] (op type-id v)) attribute-concept-ids))))
-
-        string-operator
-        (throw (ex-info "expressions containing string concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
-
-        boolean-operator
-        (throw (ex-info "expressions containing boolean concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
-
-        :else
-        (throw (ex-info "expression does not have a supported operator (expression/numeric/string/boolean)." {:error :invalid-value, :s (zx/text loc)})))
-      (catch IndexSearcher$TooManyClauses e
-        (throw (ex-info "attribute name matches too many relationship types to evaluate; use a narrower attribute name"
-                        {:error :not-supported
-                         :s (zx/text loc)
-                         :n-attribute-types (count attribute-concept-ids)
-                         :max-clause-count (IndexSearcher/getMaxClauseCount)}
-                        e))))))
-
-(defn parse-subattribute-set
-  "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\""
-  [ctx loc]
-  (let [ecl-attribute (zx/xml1-> loc :eclAttribute #(parse-ecl-attribute ctx %))
-        ecl-attribute-set (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx %))]
-    (cond
-      (and ecl-attribute ecl-attribute-set)
-      (search/q-and [ecl-attribute ecl-attribute-set])
-
-      ecl-attribute ecl-attribute
-      ecl-attribute-set ecl-attribute-set)))
-
-(defn parse-ecl-attribute-set
-  "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]"
-  [ctx loc]
-  (let [subattribute-set (zx/xml1-> loc :subAttributeSet #(parse-subattribute-set ctx %))
-        conjunction-attribute-set (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))
-        disjunction-attribute-set (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))]
-    (cond
-      (and subattribute-set (seq conjunction-attribute-set))
-      (search/q-and (conj conjunction-attribute-set subattribute-set))
-
-      (and subattribute-set (seq disjunction-attribute-set))
-      (search/q-or (conj disjunction-attribute-set subattribute-set))
-
-      :else
-      subattribute-set)))
 
 (def ecl-numeric-op->keyword
   {"=" := "!=" :!= ">" :> "<" :< ">=" :>= "<=" :<=})
@@ -1183,32 +1039,6 @@
                             {:error :not-supported, :s (zx/text loc), :reason :unknown-operator-in-group})))]
       (if cardinality (conj constraint cardinality) constraint))))
 
-(declare extract-group-constraints)
-
-(defn extract-subattribute-set-constraint
-  "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\"
-  Extract a group constraint from a subAttributeSet XML node within a group:
-  that of its attribute, or [:and & constraints] for a bracketed set."
-  [ctx loc]
-  (if-let [attribute (zx/xml1-> loc :eclAttribute)]
-    (extract-attribute-constraint ctx attribute)
-    (into [:and] (extract-group-constraints ctx (zx/xml1-> loc :eclAttributeSet)))))
-
-(defn extract-group-constraints
-  "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]
-  Extract group constraints from an eclAttributeSet XML node within a group.
-  Returns a vector of constraints for use with [[group-constraints-satisfied?]]:
-  one for each operand of a conjunction, or a single [:or & constraints] for
-  a disjunction."
-  [ctx loc]
-  (let [conjunction (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet)
-        disjunction (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet)
-        constraints (mapv #(extract-subattribute-set-constraint ctx %)
-                          (cons (zx/xml1-> loc :subAttributeSet) (concat conjunction disjunction)))]
-    (if (seq disjunction)
-      [(into [:or] constraints)]
-      constraints)))
-
 (defn prefilter-for-constraint
   "Build a broad Lucene prefilter for a single same-group constraint, or nil
   when the constraint cannot narrow the candidates: an attribute cardinality
@@ -1249,6 +1079,258 @@
             :<   (q-or-or-none (map #(search/q-concrete< % value) attribute-ids))
             :>=  (q-or-or-none (map #(search/q-concrete>= % value) attribute-ids))
             :<=  (q-or-or-none (map #(search/q-concrete<= % value) attribute-ids))))))))
+
+(defn q-concepts-satisfying
+  "A query for the concepts matching `prefilter` that satisfy `pred`, a
+  function of a concept id that runs as the query is evaluated. Unless it
+  matches all documents, `prefilter` is realised to concept ids now, so it adds
+  a single clause to the query however many clauses it has."
+  [ctx prefilter pred]
+  (search/q-concept-predicate
+   (if (search/q-match-all? prefilter)
+     prefilter
+     (search/q-concept-ids (realise-concept-ids ctx prefilter)))
+   pred))
+
+(s/fdef ungrouped-constraint-pred
+  :args (s/cat :ctx ::ctx
+               :constraint ::group-constraint))
+(defn ungrouped-constraint-pred
+  "Return a predicate of a concept id that is true when the concept satisfies
+  the ungrouped `constraint`. For a concept value (`:in`) or any concept value
+  (`:*`), the matching relationships of the concept are counted from the store
+  without reading its other properties."
+  [{:keys [store] :as ctx} [op attribute-ids value :as constraint]]
+  (case op
+    :in #(within-cardinality? constraint (store/parent-relationship-count store % attribute-ids value))
+    :*  #(within-cardinality? constraint (store/parent-relationship-count store % attribute-ids any?))
+    #(concept-satisfies-ungrouped-constraint? ctx % constraint)))
+
+(s/fdef q-ungrouped-count
+  :args (s/cat :ctx ::ctx
+               :constraint ::group-constraint
+               :minimum pos-int?
+               :maximum pos-int?
+               :pred ifn?))
+(defn q-ungrouped-count
+  "A query for the concepts with between `minimum` and `maximum` attribute
+  values matching the ungrouped `constraint`, a value counted once in each
+  relationship group. `pred` is true of a concept with a count in that range.
+  When the index has relationship counts for a single attribute, the index
+  decides any value (`:*`), and a concept with one distinct value of the
+  attribute; `pred` runs only for a concept with several."
+  [{:keys [searcher] :as ctx} [op attribute-ids value] minimum maximum pred]
+  (let [attribute-id (when (= 1 (count attribute-ids)) (first attribute-ids))
+        has-counts? (and attribute-id (search/has-relationship-counts? searcher attribute-id))]
+    (cond
+      (and has-counts? (= :* op))
+      (search/q-relationship-count attribute-id minimum maximum)
+
+      (and has-counts? (= :in op) (seq value))
+      (let [in-values (search/q-attribute-in-set attribute-id value)]
+        (search/q-or [(search/q-and [in-values
+                                     (search/q-attribute-count attribute-id 1 1)
+                                     (search/q-relationship-count attribute-id minimum maximum)])
+                      (q-concepts-satisfying
+                       ctx
+                       (search/q-and [in-values
+                                      (search/q-attribute-count attribute-id 2 Integer/MAX_VALUE)
+                                      (search/q-relationship-count attribute-id minimum Integer/MAX_VALUE)])
+                       pred)]))
+
+      :else
+      (q-concepts-satisfying ctx (prefilter-for-constraint ctx [op attribute-ids value]) pred))))
+
+(defn q-ungrouped-constraint
+  "A query for the concepts whose count of attribute values matching
+  `constraint`, in every relationship group, is within the cardinality of the
+  constraint."
+  [ctx [_ _ _ {:keys [min-value max-value] :or {min-value 1 max-value Integer/MAX_VALUE}} :as constraint]]
+  (let [satisfied? (ungrouped-constraint-pred ctx constraint)]
+    (cond
+      (pos? min-value)
+      (q-ungrouped-count ctx constraint min-value max-value satisfied?)
+
+      ;; [0..*] does not constrain
+      (= Integer/MAX_VALUE max-value)
+      (search/q-match-all)
+
+      ;; a concept without a matching value satisfies a minimum of zero, so
+      ;; exclude only the concepts with too many
+      :else
+      (search/q-not (search/q-match-all)
+                    (q-ungrouped-count ctx constraint (inc max-value) Integer/MAX_VALUE (complement satisfied?))))))
+
+(defn parse-attribute-not-equals
+  "Handle `A != S` at the concept level. ECL §6.5 requires an existential
+  check: a matching concept must have at least one value for A, and at
+  least one such value must not be in S. Plain Lucene negation would
+  wrongly exclude concepts with both in-range and out-of-range values, and
+  wrongly include concepts with no such attribute. We split candidates
+  with Lucene into those confirmable trivially (has A but no raw value in
+  S) vs those needing a store check, and validate only the latter."
+  [ctx cardinality reverse-flag? attribute-concept-ids loc]
+  (cond
+    (and cardinality (zero? (:min-value cardinality)) (zero? (:max-value cardinality)))
+    (throw (ex-info "[0..0] cardinality with != not yet supported (requires universal quantification)"
+                    {:error :not-supported, :s (zx/text loc)}))
+
+    cardinality
+    (throw (ex-info "cardinality with != not yet supported"
+                    {:error :not-supported, :s (zx/text loc)}))
+
+    reverse-flag?
+    (throw (ex-info "reverse flag with != not yet supported"
+                    {:error :not-supported, :s (zx/text loc)}))
+
+    :else
+    (let [sub-expr (zx/xml1-> loc :subExpressionConstraint #(parse-subexpression-constraint ctx %))
+          target-ids (realise-concept-ids ctx sub-expr)
+          attribute-ids (set attribute-concept-ids)
+          constraint [:not-in attribute-ids target-ids]
+          presence-query (q-or-or-none
+                          (map #(search/q-attribute-count % 1 Integer/MAX_VALUE) attribute-concept-ids))
+          has-target-query (q-or-or-none
+                            (map #(search/q-attribute-in-set % target-ids) attribute-concept-ids))
+          ;; Candidates split into:
+          ;;  definitely-match — has attr but no raw value in target → all values
+          ;;                     outside target → satisfies != trivially
+          ;;  maybe-match      — has attr AND at least one value in target →
+          ;;                     could also have a non-target value; needs store check.
+          ;;                     One distinct value of a single attribute, in the
+          ;;                     target, leaves no value outside it.
+          definitely-match-query (search/q-not presence-query has-target-query)
+          maybe-match-query (q-concepts-satisfying
+                             ctx
+                             (if (= 1 (count attribute-ids))
+                               (search/q-and [has-target-query (search/q-attribute-count (first attribute-ids) 2 Integer/MAX_VALUE)])
+                               (search/q-and [presence-query has-target-query]))
+                             #(concept-satisfies-ungrouped-constraint? ctx % constraint))]
+      (search/q-or [definitely-match-query maybe-match-query]))))
+
+(defn parse-ecl-attribute
+  "1.5: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws QM stringValue QM / booleanComparisonOperator ws booleanValue)
+
+   2.0: eclAttribute = [\"[\" cardinality \"]\" ws] [reverseFlag ws] eclAttributeName ws (expressionComparisonOperator ws subExpressionConstraint / numericComparisonOperator ws \"#\" numericValue / stringComparisonOperator ws (typedSearchTerm / typedSearchTermSet) / booleanComparisonOperator ws booleanValue)"
+  [ctx loc]
+  (let [cardinality (zx/xml1-> loc :cardinality parse-cardinality)
+        reverse-flag? (zx/xml1-> loc :reverseFlag zx/text)
+        ecl-attribute-name (zx/xml1-> loc :eclAttributeName :subExpressionConstraint #(parse-subexpression-constraint ctx %))
+        expression-operator (zx/xml1-> loc :expressionComparisonOperator zx/text)
+        numeric-operator (zx/xml1-> loc :numericComparisonOperator zx/text)
+        string-operator (zx/xml1-> loc :stringComparisonOperator zx/text)
+        boolean-operator (zx/xml1-> loc :booleanComparisonOperator zx/text)
+        ;; A wildcard `*` attribute name would otherwise realise thousands of
+        ;; ids and blow past BooleanQuery's maxClauseCount on downstream
+        ;; OR-per-id clauses; dispatch that case to a store-projection path.
+        attribute-ids (resolve-attribute-ids ctx ecl-attribute-name (boolean expression-operator))
+        wildcard? (= :wildcard attribute-ids)
+        attribute-concept-ids (when-not wildcard? attribute-ids)]
+    (when-not (or wildcard? (seq attribute-concept-ids))
+      (throw (ex-info "attribute expression resulted in no valid attributes" {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
+    (try
+      (cond
+        expression-operator
+        (case expression-operator
+          "=" (cond
+                wildcard?
+                (parse-wildcard-attribute-equals ctx cardinality reverse-flag? loc)
+                ;; the index counts distinct values, not the attributes in
+                ;; every group, so it decides only `[0..0] A = *` and the
+                ;; default `[1..*]`; otherwise count the matching attributes
+                ;; in the store
+                (and cardinality (not reverse-flag?)
+                     (not= {:min-value 1, :max-value Integer/MAX_VALUE} cardinality))
+                (let [[op :as constraint] (extract-attribute-constraint ctx loc)]
+                  (if (and (= :* op) (zero? (:max-value cardinality)))
+                    (parse-attribute--expression ctx cardinality reverse-flag? attribute-concept-ids loc)
+                    (q-ungrouped-constraint ctx constraint)))
+                :else
+                (parse-attribute--expression ctx cardinality reverse-flag? attribute-concept-ids loc))
+          "!=" (do
+                 (when wildcard?
+                   (throw (ex-info "`* != V` with wildcard attribute name not supported — would require iterating every concept"
+                                   {:error :not-supported, :s (zx/text loc)})))
+                 (parse-attribute-not-equals ctx cardinality reverse-flag? attribute-concept-ids loc))
+          (throw (ex-info (str "unsupported expression operator " expression-operator) {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
+
+        numeric-operator
+        (if wildcard?
+          (throw (ex-info "numeric comparison with wildcard attribute name not supported; use an explicit attribute"
+                          {:error :not-supported, :s (zx/text loc), :operator numeric-operator}))
+          (let [v (Double/parseDouble (zx/xml1-> loc :numericValue zx/text))
+                op (concrete-numeric-comparison-ops numeric-operator)]
+            (search/q-or (map (fn [type-id] (op type-id v)) attribute-concept-ids))))
+
+        string-operator
+        (throw (ex-info "expressions containing string concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
+
+        boolean-operator
+        (throw (ex-info "expressions containing boolean concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
+
+        :else
+        (throw (ex-info "expression does not have a supported operator (expression/numeric/string/boolean)." {:error :invalid-value, :s (zx/text loc)})))
+      (catch IndexSearcher$TooManyClauses e
+        (throw (ex-info "attribute name matches too many relationship types to evaluate; use a narrower attribute name"
+                        {:error :not-supported
+                         :s (zx/text loc)
+                         :n-attribute-types (count attribute-concept-ids)
+                         :max-clause-count (IndexSearcher/getMaxClauseCount)}
+                        e))))))
+
+(defn parse-subattribute-set
+  "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\""
+  [ctx loc]
+  (let [ecl-attribute (zx/xml1-> loc :eclAttribute #(parse-ecl-attribute ctx %))
+        ecl-attribute-set (zx/xml1-> loc :eclAttributeSet #(parse-ecl-attribute-set ctx %))]
+    (cond
+      (and ecl-attribute ecl-attribute-set)
+      (search/q-and [ecl-attribute ecl-attribute-set])
+
+      ecl-attribute ecl-attribute
+      ecl-attribute-set ecl-attribute-set)))
+
+(defn parse-ecl-attribute-set
+  "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]"
+  [ctx loc]
+  (let [subattribute-set (zx/xml1-> loc :subAttributeSet #(parse-subattribute-set ctx %))
+        conjunction-attribute-set (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))
+        disjunction-attribute-set (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet #(parse-subattribute-set ctx %))]
+    (cond
+      (and subattribute-set (seq conjunction-attribute-set))
+      (search/q-and (conj conjunction-attribute-set subattribute-set))
+
+      (and subattribute-set (seq disjunction-attribute-set))
+      (search/q-or (conj disjunction-attribute-set subattribute-set))
+
+      :else
+      subattribute-set)))
+
+(declare extract-group-constraints)
+
+(defn extract-subattribute-set-constraint
+  "subAttributeSet = eclAttribute / \"(\" ws eclAttributeSet ws \")\"
+  Extract a group constraint from a subAttributeSet XML node within a group:
+  that of its attribute, or [:and & constraints] for a bracketed set."
+  [ctx loc]
+  (if-let [attribute (zx/xml1-> loc :eclAttribute)]
+    (extract-attribute-constraint ctx attribute)
+    (into [:and] (extract-group-constraints ctx (zx/xml1-> loc :eclAttributeSet)))))
+
+(defn extract-group-constraints
+  "eclAttributeSet = subAttributeSet ws [conjunctionAttributeSet / disjunctionAttributeSet]
+  Extract group constraints from an eclAttributeSet XML node within a group.
+  Returns a vector of constraints for use with [[group-constraints-satisfied?]]:
+  one for each operand of a conjunction, or a single [:or & constraints] for
+  a disjunction."
+  [ctx loc]
+  (let [conjunction (zx/xml-> loc :conjunctionAttributeSet :subAttributeSet)
+        disjunction (zx/xml-> loc :disjunctionAttributeSet :subAttributeSet)
+        constraints (mapv #(extract-subattribute-set-constraint ctx %)
+                          (cons (zx/xml1-> loc :subAttributeSet) (concat conjunction disjunction)))]
+    (if (seq disjunction)
+      [(into [:or] constraints)]
+      constraints)))
 
 (defn prefilter-for-group
   "Build a safe broad prefilter for a whole same-group conjunction of

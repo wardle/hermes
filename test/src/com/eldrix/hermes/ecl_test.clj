@@ -618,9 +618,9 @@
 
 (deftest ^:live test-cardinality
   (testing "Cardinality 0..1 and 1..1"
-    (let [r0-1 (hermes/expand-ecl *svc* "<<24700007: [0..1] 370135005=*") ;;370135005 = pathological process
-          r1-1 (hermes/expand-ecl *svc* "<<24700007: [1..1] 370135005=*")]
-      (is (seq r1-1) "Multiple sclerosis and descendants should have attribute of 'pathological process'")
+    (let [r0-1 (hermes/expand-ecl *svc* "<<6118003: [0..1] 370135005=*") ;;370135005 = pathological process
+          r1-1 (hermes/expand-ecl *svc* "<<6118003: [1..1] 370135005=*")]
+      (is (seq r1-1) "Some demyelinating diseases of the CNS should have one attribute of 'pathological process'")
       (is (>= (count r0-1) (count r1-1)) "Results for cardinality 0..1 should be the same, more than 1..1")
       (is (set/subset? (set r1-1) (set r0-1)) "Results for cardinality 1..1 should a subset of 0..1")))
   (testing "Zero cardinality"
@@ -630,8 +630,44 @@
     (let [results (hermes/expand-ecl *svc* "<24700007: [2..*]  370135005=*")] ;; two or more pathological processes))))))
       (is (->> results
                (map :conceptId)
-               (map (fn [concept-id] (count (hermes/parent-relationships-of-type *svc* concept-id 370135005))))
+               (map (fn [concept-id] (transduce (map #(count (get % 370135005))) + (vals (store/properties-by-group (:store *svc*) concept-id)))))
                (every? #(> % 1))))))
+  (testing "Attribute cardinality counts the attributes that match the value (from snomed.org/ecl section 6.3)"
+    (let [ids   #(hermes/ecl->concept-ids *svc* %)
+          focus (ids "< 64572001")
+          any   (ids "< 64572001: 363698007 = << 10200004")
+          one   (ids "< 64572001: [1..1] 363698007 = << 10200004")
+          two+  (ids "< 64572001: [2..*] 363698007 = << 10200004")]
+      (is (= any (ids "< 64572001: [1..*] 363698007 = << 10200004"))
+          "[1..*] is the default attribute cardinality")
+      (is (= any (set/union one two+)))
+      (is (empty? (set/intersection one two+)))
+      (is (= (set/difference focus any) (ids "< 64572001: [0..0] 363698007 = << 10200004"))
+          "[0..0] is the focus without any matching attribute")
+      (is (= (set/difference focus two+) (ids "< 64572001: [0..1] 363698007 = << 10200004"))
+          "[0..1] is the focus without two or more matching attributes")
+      (is (one 370490006)
+          "Acute cholangiohepatitis has one finding site in the liver and another in a bile duct")
+      (is (two+ 235865005)
+          "Hepatitis D superinfection of hepatitis B carrier has a liver finding site in each of two groups")))
+  (testing "Attribute cardinality with any value counts the attributes in every group"
+    (let [ids  #(hermes/ecl->concept-ids *svc* %)
+          one  (ids "< 64572001: [1..1] 363698007 = *")
+          two+ (ids "< 64572001: [2..*] 363698007 = *")]
+      (is (two+ 235865005)
+          "Hepatitis D superinfection of hepatitis B carrier has a liver finding site in each of two groups")
+      (is (not (one 235865005)))
+      (is (set/subset? (ids "< 64572001: [2..*] 363698007 = << 10200004") two+)
+          "Every attribute that matches a value matches any value")))
+  (testing "Attribute cardinality composes with AND and MINUS"
+    (let [ids     #(hermes/ecl->concept-ids *svc* %)
+          refined "(< 64572001: [2..*] 363698007 = << 10200004)"
+          x       (ids "<< 34014006")
+          two+    (ids refined)]
+      (is (seq (set/intersection x two+)) "precondition: some viral diseases have two liver finding sites")
+      (is (= (set/intersection x two+) (ids (str "<< 34014006 AND " refined))))
+      (is (= (set/difference x two+) (ids (str "<< 34014006 MINUS " refined))))
+      (is (= (set/difference x two+) (ids "<< 34014006 AND (< 64572001: [0..1] 363698007 = << 10200004)")))))
   ;; 392259005: amoxicillin 875mg / clavulanate 125mg oral product
   ;; Group 1: amoxicillin ingredient. Group 2: clavulanate ingredient.
   (testing "Attribute group cardinality (from snomed.org/ecl section 6.3)"
@@ -1459,6 +1495,19 @@
           "Values under disallowed types must not be counted toward `* = V`"))))
 
 (deftest ^:live test-satisfies-ungrouped-constraint
+  (testing "Ungrouped cardinality counts matching attributes in every group"
+    (is (ecl/ungrouped-constraint-satisfied? test-properties
+          [:in #{732945000} #{258684004} {:min-value 2 :max-value 2}])
+        "Groups 1 and 2 each have the unit")
+    (is (not (ecl/ungrouped-constraint-satisfied? test-properties
+               [:in #{732945000} #{258684004} {:min-value 1 :max-value 1}])))
+    (is (ecl/ungrouped-constraint-satisfied? test-properties
+          [:in #{762949000} #{372687004} {:min-value 1 :max-value 1}])
+        "Only group 1 has amoxicillin")
+    (is (ecl/ungrouped-constraint-satisfied? test-properties
+          [:in #{762949000} #{100000102} {:min-value 0 :max-value 0}]))
+    (is (not (ecl/ungrouped-constraint-satisfied? test-properties
+               [:in #{762949000} #{372687004} {:min-value 0 :max-value 0}]))))
   (testing "Ungrouped :not-in merges all groups"
     (is (ecl/ungrouped-constraint-satisfied? test-properties
           [:not-in #{762949000} #{372687004}])

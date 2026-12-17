@@ -133,6 +133,23 @@
   (lmdb/with-txn [txn store :core]
     (into #{} (mapcat #(parent-relationships-of-type* store txn concept-id %)) type-concept-ids)))
 
+(s/fdef parent-relationship-count
+  :args (s/cat :store ::store
+               :concept-id :info.snomed.Concept/id
+               :type-ids (s/every :info.snomed.Concept/id)
+               :pred ifn?))
+(defn parent-relationship-count
+  "Return the number of relationships of `concept-id` with a type in
+  `type-ids` and a destination for which `pred` returns true. A destination is
+  counted once in each relationship group in which it appears."
+  [^LmdbStore store concept-id type-ids pred]
+  (lmdb/with-txn [txn store :core]
+    (count (into #{}
+                 (comp (mapcat #(lmdb/raw-parent-relationships* store txn concept-id %))
+                       (filter #(pred (% 3)))
+                       (map (fn [[_ _ group destination-id]] [group destination-id])))
+                 type-ids))))
+
 (defn parent-relationships-expanded*
   "Returns a map of the parent relationships expanded via transitive closure,
   using an existing core read transaction. See [[parent-relationships-expanded]]."

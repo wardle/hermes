@@ -127,11 +127,21 @@
           {}
           (filter snomed/synonym? descriptions)))
 
+(defn relationship-counts
+  "Return a map of relationship type id to the number of parent relationships
+  of `concept-id` with that type, a destination counted once in each
+  relationship group in which it appears."
+  [store concept-id]
+  (reduce (fn [acc group] (merge-with + acc (update-vals group count)))
+          {}
+          (vals (store/properties-by-group store concept-id))))
+
 (defn make-extended-descriptions
   [store concept]
   (let [ec (store/make-extended-concept store concept)
         preferred (preferred-synonyms-by-refset-id (:descriptions ec))
-        ec' (dissoc ec :descriptions)]
+        ec' (-> (dissoc ec :descriptions)
+                (assoc :directParentRelationshipCounts (relationship-counts store (:id concept))))]
     ;; turn concept inside out to focus on description instead
     (map #(assoc % :concept (merge (dissoc ec' :concept) (:concept ec'))
                  :preferredSynonyms preferred)
@@ -167,6 +177,9 @@
       (let [relationship (str "d" rel)]                     ;; encode direct parent relationships as ("d" + relationship type = concept id)
         (doseq [concept-id concept-ids]
           (.add doc (LongPoint. relationship (long-array [concept-id]))))))
+    ;; encode count of direct parent relationships by type, a destination counted once in each group, as ("g" + relationship type = count)
+    (doseq [[rel n] (get-in ed [:concept :directParentRelationshipCounts])]
+      (.add doc (IntPoint. (str "g" rel) (int-array [n]))))
     ;; index and store concrete values
     (doseq [{typeId :typeId, ^String v :value} (get-in ed [:concept :concreteValues])]
       (let [k (str "v" typeId)]
@@ -745,6 +758,29 @@ items."
   (when-not (zero? (count coll))
     (LongPoint/newSetQuery (str "d" property) ^Collection coll)))
 
+(defn q-count
+  "A query for documents with a value of the integer count `field` between
+  `minimum` and `maximum`. A document without the field has a count of zero."
+  [^String field minimum maximum]
+  (cond
+    (< maximum minimum)
+    (throw (ex-info "Invalid range." {:field field :minimum minimum :maximum maximum}))
+
+    (and (pos? minimum) (= minimum maximum))
+    (IntPoint/newExactQuery field (int minimum))
+
+    (pos? minimum)
+    (IntPoint/newRangeQuery field (int minimum) (int maximum))
+
+    (and (zero? minimum) (zero? maximum))
+    (q-not (MatchAllDocsQuery.) (IntPoint/newRangeQuery field 1 Integer/MAX_VALUE))
+
+    (and (zero? minimum) (= Integer/MAX_VALUE maximum))     ;;A cardinality of [0..*] should therefore never be used as this indicates that the given attribute is not being constrained in any way, and is therefore a redundant part of the expression constraint.
+    (MatchAllDocsQuery.)
+
+    (and (zero? minimum) (pos? maximum))
+    (q-not (MatchAllDocsQuery.) (IntPoint/newRangeQuery field (int (inc maximum)) Integer/MAX_VALUE))))
+
 (defn q-attribute-count
   "A query for documents for a count direct properties (parent relationships) of
   the type specified.
@@ -758,25 +794,22 @@ items."
   (q-attribute-count 127489000 4 Integer/MAX_VALUE)
   ```"
   [property minimum maximum]
-  (let [field (str "c" property)]
-    (cond
-      (< maximum minimum)
-      (throw (ex-info "Invalid range." {:property property :minimum minimum :maximum maximum}))
+  (q-count (str "c" property) minimum maximum))
 
-      (and (pos? minimum) (= minimum maximum))
-      (IntPoint/newExactQuery field (int minimum))
+(defn q-relationship-count
+  "A query for documents whose concept has between `minimum` and `maximum`
+  direct parent relationships of type `property`, a destination counted once
+  in each relationship group. Use `Integer/MAX_VALUE` for a half-open range.
+  Requires an index with relationship counts; see [[has-relationship-counts?]]."
+  [property minimum maximum]
+  (q-count (str "g" property) minimum maximum))
 
-      (pos? minimum)
-      (IntPoint/newRangeQuery field (int minimum) (int maximum))
-
-      (and (zero? minimum) (zero? maximum))
-      (q-not (MatchAllDocsQuery.) (IntPoint/newRangeQuery field 1 Integer/MAX_VALUE))
-
-      (and (zero? minimum) (= Integer/MAX_VALUE maximum))   ;;A cardinality of [0..*] should therefore never be used as this indicates that the given attribute is not being constrained in any way, and is therefore a redundant part of the expression constraint.
-      (MatchAllDocsQuery.)
-
-      (and (zero? minimum) (pos? maximum))
-      (q-not (MatchAllDocsQuery.) (IntPoint/newRangeQuery field (int (inc maximum)) Integer/MAX_VALUE)))))
+(defn has-relationship-counts?
+  "Does the index of `searcher` have relationship counts for type `property`?"
+  [^IndexSearcher searcher property]
+  (let [field (str "g" property)]
+    (boolean (some (fn [^LeafReaderContext leaf] (.fieldInfo (.getFieldInfos (.reader leaf)) field))
+                   (.leaves (.getIndexReader searcher))))))
 
 (defn q-term [s]
   (make-autocomplete-tokens-query "nterm" s))

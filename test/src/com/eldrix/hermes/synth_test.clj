@@ -19,7 +19,8 @@
   (:import (java.nio.file Files FileVisitOption Path)
            (java.nio.file.attribute FileAttribute)
            (com.eldrix.hermes.snomed SimpleRefsetItem AssociationRefsetItem)
-           (java.time LocalDate)))
+           (java.time LocalDate)
+           (org.apache.lucene.search IndexSearcher)))
 
 (stest/instrument)
 
@@ -154,6 +155,22 @@
             (is (contains? (set (map :id results-by-s)) id))))
         (doseq [{:keys [id] :as relationship} relationships]
           (is (= relationship (hermes/relationship svc id))))))))
+
+(deftest test-relationship-count
+  (let [{:keys [release-path db-path]} *paths*
+        concepts (map #(gen/generate (rf2/gen-concept {:id % :active true})) [19943007 363698007 10200004])
+        description (gen/generate (rf2/gen-description {:conceptId 19943007 :typeId snomed/Synonym :active true}))
+        relationships (for [group [1 2]]                    ;; finding site: liver, in two groups
+                        (gen/generate (rf2/gen-relationship {:sourceId 19943007 :typeId 363698007 :destinationId 10200004
+                                                             :relationshipGroup group :active true})))]
+    (write-components release-path "sct2_Concept_Snapshot_GB1000000_20180401.txt" concepts)
+    (write-components release-path "sct2_Description_Snapshot_GB1000000_20180401.txt" [description])
+    (write-components release-path "sct2_Relationship_Snapshot_GB1000000_20180401.txt" relationships)
+    (hermes/import-snomed (str db-path) [(str release-path)])
+    (hermes/index (str db-path))
+    (with-open [reader (search/open-index-reader (.toFile (.resolve ^Path db-path "search.db")))]
+      (is (= #{19943007} (search/do-query-for-concept-ids (IndexSearcher. reader) (search/q-relationship-count 363698007 2 2)))
+          "A destination in two relationship groups is counted once in each"))))
 
 (deftest test-localisation
   (let [{:keys [release-path db-path store-path]} *paths*
