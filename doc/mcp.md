@@ -152,7 +152,7 @@ Hermes provides two built-in resources that AI assistants can reference:
 
 | Resource | Description |
 |---|---|
-| `hermes://guides/ecl` | ECL v2.2 quick reference — all operators, filters, history supplements, concrete values and common patterns |
+| `hermes://guides/ecl` | ECL v2.3 quick reference — all operators, filters, history supplements, concrete values and common patterns |
 | `hermes://guides/concept-model` | SNOMED CT concept model — semantic tags, key relationship types, top-level hierarchies |
 
 ## Prompts

@@ -265,7 +265,7 @@
                   :required   ["concept_id"]}
     :handler     tool-properties}
    {:name        "expand_ecl"
-    :description "Expand an ECL expression to matching concepts. Supports ECL v2.2 — see resource 'hermes://guides/ecl'."
+    :description "Expand an ECL expression to matching concepts. Supports ECL v2.3 — see resource 'hermes://guides/ecl'."
     :inputSchema {:type       "object"
                   :properties {:ecl              {:type "string" :description "ECL expression to expand"}
                                :max_hits         {:type "integer" :description "Maximum number of results (unlimited if omitted)"}
@@ -438,7 +438,7 @@
 (def ^:private ecl-guide
   "# ECL Quick Reference — SNOMED CT Expression Constraint Language
 
-Hermes supports ECL through v2.2 (November 2023). All keywords are case-insensitive.
+Hermes supports ECL through v2.3 (March 2026). All keywords are case-insensitive.
 
 ## 1. Hierarchy Operators
   <id         Descendants (excluding self)
@@ -462,6 +462,7 @@ Hermes supports ECL through v2.2 (November 2023). All keywords are case-insensit
   ^refset_id                     Members of a reference set
   ^(refset_id1 OR refset_id2)   Members of multiple reference sets
   ^<<refset_id                  Members of refset or its descendant refsets
+  ^R concept_id                  Reference sets with the concept as an active member
   ^*                            Member of any reference set
   ^[referencedComponentId] id   Return specific field(s) from refset rows
 
@@ -535,12 +536,12 @@ Refinements follow a colon (:) and constrain defining relationships.
   {{ term = wild:\"cardi*opathy\" }}                  Wildcard matching
   {{ term = (\"heart\" \"cardiac\") }}                  Term set (OR logic)
   {{ term != \"fracture\" }}                          Exclude matching terms
-  {{ type = syn }}                                  Synonyms only (also: fsn, def)
+  {{ type = syn }}                                  Has a synonym (also: fsn, def)
   {{ language = en }}                               Language filter
   {{ dialect = en-us }}                             Dialect filter
-  {{ dialect = en-us (prefer) }}                    Preferred terms only
+  {{ dialect = en-us (prefer) }}                    Has a term preferred in en-us
   {{ dialect = (en-gb (prefer) en-us (accept)) }}   Multiple dialects
-  {{ D active = 1 }}                                Active descriptions only
+  {{ D active = 1 }}                                Has an active description
   {{ D moduleId = 731000124108 }}                   By module
   {{ D effectiveTime >= \"20210131\" }}                By effective time
 
@@ -692,7 +693,7 @@ Use 'server_info' to find specific reference set IDs.
 (def ^:private resources*
   [{:uri         "hermes://guides/ecl"
     :name        "ECL Quick Reference"
-    :description "SNOMED CT Expression Constraint Language (ECL) v2.2 reference: hierarchy operators, refinements, dot notation, filters, history supplements, cardinality, concrete values, and common patterns"
+    :description "SNOMED CT Expression Constraint Language (ECL) v2.3 reference: hierarchy operators, refinements, dot notation, filters, history supplements, cardinality, concrete values, and common patterns"
     :mimeType    "text/plain"
     :content     ecl-guide}
    {:uri         "hermes://guides/concept-model"

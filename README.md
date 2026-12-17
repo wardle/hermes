@@ -16,7 +16,7 @@ no Elasticsearch, no PostgreSQL.
 It provides:
 
 * fast full-text search with autocompletion, locale-aware synonyms and ECL constraints
-* full [Expression Constraint Language (ECL)](http://snomed.org/ecl) v2.2 — query the ontology by structure, not just text
+* full [Expression Constraint Language (ECL)](http://snomed.org/ecl) v2.3 — query the ontology by structure, not just text
 * inference and subsumption — "is this concept a type of X?" in microseconds
 * cross-mapping to and from ICD-10, Read codes, OPCS and arbitrary reference sets
 * SNOMED CT compositional grammar — parse, validate, render and normalize expressions
@@ -127,7 +127,7 @@ See [benchmarks](doc/performance.md) for full details.
 | [HTTP API](doc/http-api.md) | Endpoint reference with examples |
 | [MCP server](doc/mcp.md) | AI integration — tools, prompts, resources and configuration |
 | [Search and ECL](doc/search-and-ecl.md) | Full-text search, autocompletion and Expression Constraint Language |
-| [ECL implementation status](doc/ecl.md) | Feature-by-feature ECL v2.2 (and v2.3) coverage — what works, what's planned, what isn't currently supported |
+| [ECL implementation status](doc/ecl.md) | Feature-by-feature ECL v2.3 coverage — what works, what's planned, what isn't currently supported |
 | [Cross-mapping](doc/cross-mapping.md) | Mapping to/from ICD-10, OPCS, reference sets and analytics |
 | [OWL reasoning](doc/owl-reasoning.md) | Post-coordinated expression classification and normal forms |
 | [REPL exploration](doc/repl.md) | Interactive SNOMED CT exploration with the Clojure REPL |

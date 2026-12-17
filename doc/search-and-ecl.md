@@ -67,7 +67,8 @@ This is deliberate — a user searching for a now-inactive synonym like
 
 ## Expression Constraint Language (ECL)
 
-Hermes supports the full [ECL v2.2 specification](http://snomed.org/ecl). ECL 
+Hermes supports most of the [ECL v2.3 specification](http://snomed.org/ecl); 
+see [ECL implementation status](ecl.md) for what is and is not supported. ECL 
 lets you query the SNOMED CT ontology by structure — hierarchy, attributes, 
 reference set membership and more.
 
