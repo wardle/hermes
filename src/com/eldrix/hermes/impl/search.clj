@@ -29,7 +29,7 @@
                                     LeafReader LeafReaderContext NumericDocValues StoredFields
                                     PointValues PointValues$IntersectVisitor PointValues$Relation)
            (org.apache.lucene.search IndexSearcher MatchNoDocsQuery TermQuery FuzzyQuery BooleanClause$Occur PrefixQuery
-                                     BooleanQuery$Builder ConstantScoreQuery DoubleValues DoubleValuesSource Query ScoreDoc WildcardQuery
+                                     BooleanQuery$Builder ConstantScoreQuery DoubleValues DoubleValuesSource Query ScoreDoc TermRangeQuery WildcardQuery
                                      MatchAllDocsQuery BooleanQuery BooleanClause)
            (org.apache.lucene.store FSDirectory)
            (org.apache.lucene.queries.function FunctionMatchQuery FunctionScoreQuery)
@@ -861,6 +861,18 @@ items."
 (defn q-concrete!=
   [type-id n]
   (q-or [(q-concrete< type-id n) (q-concrete> type-id n)]))
+
+(defn q-concrete-string=
+  "A query for concepts with the string `s` as a concrete value of the
+  attribute. A boolean value is indexed as the string \"true\" or \"false\"."
+  [type-id s]
+  (TermQuery. (Term. (str "v" type-id) ^String s)))
+
+(defn q-concrete-exists
+  "A query for concepts with any concrete value of the attribute."
+  [type-id]
+  (q-or [(TermRangeQuery. (str "v" type-id) nil nil true true)
+         (DoubleField/newRangeQuery (str "v" type-id) Double/NEGATIVE_INFINITY Double/POSITIVE_INFINITY)]))
 
 (defn rewrite-query
   "Rewrites a query separating out any top-level 'inclusions' from 'exclusions'.

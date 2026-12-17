@@ -11,6 +11,7 @@
             [clojure.spec.alpha :as s]
             [clojure.spec.test.alpha :as stest]
             [clojure.test :refer [deftest is use-fixtures run-tests testing]]
+            [clojure.zip :as zip]
             [com.eldrix.hermes.core :as hermes]
             [com.eldrix.hermes.impl.ecl :as ecl]
             [com.eldrix.hermes.impl.search :as search]
@@ -354,14 +355,6 @@
    {:ecl "< 64572001 |Disease| {{ term = \"hjärt\", language = sv }}" :error :not-supported}
    {:ecl "< 64572001 |Disease| {{ term = \"hjärt\", language = sv }} {{ term = \"heart\", language = en }}" :error :not-supported}
    {:ecl "< 373873005 |pharmaceutical / biologic product| : 111115 |trade name| = \"PANADOL\"" :error :invalid-code}
-   ;; grouped string concrete refinement — must fail closed with a specific
-   ;; reason, not an internal case miss
-   {:ecl "< 373873005 : { 1142135004 = \"PANADOL\" }" :error :not-supported :reason :string-in-group}
-   {:ecl "< 373873005 : { 1142135004 != \"PANADOL\" }" :error :not-supported :reason :string-in-group}
-   ;; grouped boolean concrete refinement — must fail closed with a specific
-   ;; reason, not an internal case miss
-   {:ecl "< 373873005 : { 1142135004 = true }" :error :not-supported :reason :boolean-in-group}
-   {:ecl "< 373873005 : { 1142135004 != false }" :error :not-supported :reason :boolean-in-group}
    ;; cardinality + reverse flag (from snomed.org/ecl section 6.3)
    {:ecl "< 105590001 |Substance| : [3..3] R 127489000 |Has active ingredient| = *" :error :not-supported}
    ;; reverse flag inside an attribute group — cannot be faithfully represented
@@ -826,7 +819,28 @@
     (is (pos? (count r1)) "No results found for ECL expression containing concrete values")
     (is (pos? (count r2)) "No results found for ECL expression containing concrete values")
     (is (every? true? (map #(some-concrete-value? (:conceptId %) 1142135004 "#250") r1)))
-    (is (every? true? (map #(some-concrete-value? (:conceptId %) 1142135004 "#250000") r2)))))
+    (is (every? true? (map #(some-concrete-value? (:conceptId %) 1142135004 "#250000") r2))))
+  (testing "A string or boolean value does not equal a numeric value"
+    (doseq [ecl ["< 763158003: 1142135004 = \"250\""
+                 "< 763158003: 1142135004 = wild:\"2*\""
+                 "< 763158003: 1142135004 = true"
+                 "< 763158003: 1142135004 = (\"250\" wild:\"2*\")"
+                 "< 763158003: { 1142135004 = (\"250\" wild:\"2*\") }"
+                 "< 763158003: { 1142135004 = \"250\" }"
+                 "< 763158003: { 1142135004 = wild:\"2*\" }"
+                 "< 763158003: { 1142135004 = true }"]]
+      (is (empty? (hermes/ecl->concept-ids *svc* ecl)) ecl)))
+  (testing "String values in an attribute refinement"
+    (let [constraint (fn [s] (->> (zip/xml-zip (ecl/ecl-parser s))
+                                  (iterate zip/next)
+                                  (some #(when (= :eclAttribute (:tag (zip/node %)))
+                                           (ecl/extract-attribute-constraint *svc* %)))))]
+      (is (= [:= #{1142135004} "2*"] (constraint "< 763158003: 1142135004 = \"2\\*\""))
+          "A concrete string is an exact string, with its escapes removed")
+      (is (= [:any-of #{1142135004} [[:= "a"] [:= "b"]]] (constraint "< 763158003: 1142135004 = (\"a\" \"b\")"))
+          "A concrete string set")
+      (is (= [:wild #{1142135004} "2*"] (constraint "< 763158003: 1142135004 = wild:\"2*\""))
+          "The v2.2 wildcard form still parses"))))
 
 (deftest ^:live test-concrete-comparison-operators
   (let [s-eq  (hermes/ecl->concept-ids *svc*
@@ -1396,6 +1410,27 @@
           typed-concrete-properties
           [[:!= #{732945000} true]])
         "Boolean inequality should succeed for false != true")
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{762949000} "a*"]]))
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{762949000} "*b*"]]))
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{762949000} "abc"]]))
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{762949000} "b*"]]))
+        "A wildcard search term must match the whole string")
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{762949000} "A*"]])
+        "A wildcard search term ignores case")
+    (is (ecl/group-constraints-satisfied? {1 {762949000 #{"\"a*b\""}}} [[:wild #{762949000} "a\\*b"]])
+        "An escaped asterisk in a wildcard search term is literal")
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:= #{762949000} "ABC"]]))
+        "String equality is case sensitive")
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:not-wild #{762949000} "A*"]])))
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:wild #{1142135004} "t*"]]))
+        "A wildcard search term matches only string values")
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:any-of #{762949000} [[:= "x"] [:wild "a*"]]]]))
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:any-of #{762949000} [[:= "abc"] [:= "x"]]]]))
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:any-of #{762949000} [[:= "x"] [:wild "b*"]]]])))
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:none-of #{762949000} [[:= "x"] [:wild "b*"]]]]))
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:none-of #{762949000} [[:= "x"] [:wild "a*"]]]])))
+    (is (ecl/group-constraints-satisfied? typed-concrete-properties [[:not-wild #{762949000} "b*"]]))
+    (is (not (ecl/group-constraints-satisfied? typed-concrete-properties [[:not-wild #{762949000} "a*"]])))
     (is (not (ecl/group-constraints-satisfied?
                {1 {999 #{"\"abc\""}}}
                [[:= #{762949000} "abc"]]))

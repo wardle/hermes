@@ -726,13 +726,28 @@
       (str/starts-with? v "\"") (subs v 1 (dec (count v)))
       :else                     (parse-boolean v))))
 
+(defn wildcard-pattern
+  "Return a case-insensitive pattern for the wildcard search term `s`, as for
+  [[ecl-wildcard->pattern]]."
+  ^Pattern [s]
+  (Pattern/compile (.pattern (ecl-wildcard->pattern s)) Pattern/CASE_INSENSITIVE))
+
 (defn concrete-value-pred
   "Return a predicate of a parsed concrete value that compares it to `value`
-  using `op`: one of :=, :!=, :>, :<, :>= or :<=."
+  using `op`: one of :=, :!=, :>, :<, :>= or :<=; :wild or :not-wild for a
+  value that is or is not a string matching the wildcard search term `value`;
+  or :any-of or :none-of when `value` is a vector of [op value] search terms,
+  each with the op := or :wild."
   [op value]
   (case op
     :=  #(= % value)
     :!= #(not= % value)
+    :wild     (let [pattern (wildcard-pattern value)]
+                #(and (string? %) (.matches (.matcher pattern ^String %))))
+    :not-wild (complement (concrete-value-pred :wild value))
+    :any-of   (let [pred (apply some-fn (map #(apply concrete-value-pred %) value))]
+                #(boolean (pred %)))
+    :none-of  (complement (concrete-value-pred :any-of value))
     (let [v (double value)]                               ;; numeric comparisons only
       (case op
         :>  #(> (double %) v)
@@ -790,7 +805,7 @@
      :or  (boolean (some #(constraint-satisfied? group-props wildcard-attribute-types %) operands))
      (within-cardinality? constraint (constraint-match-count group-props wildcard-attribute-types constraint)))))
 
-(s/def ::group-operator #{:in :not-in :minus :* := :!= :> :< :>= :<=})
+(s/def ::group-operator #{:in :not-in :minus :* := :!= :> :< :>= :<= :wild :not-wild :any-of :none-of})
 (s/def ::min-value nat-int?)
 (s/def ::max-value nat-int?)
 (s/def ::cardinality (s/keys :req-un [::min-value ::max-value]))
@@ -799,6 +814,7 @@
         :number number?
         :string string?
         :boolean boolean?
+        :search-terms (s/coll-of (s/tuple #{:= :wild} string?) :kind vector?)
         :nil nil?))
 (s/def ::group-constraint-attribute-ids
   (s/or :wildcard #{:wildcard}
@@ -969,10 +985,38 @@
 (def ecl-numeric-op->keyword
   {"=" := "!=" :!= ">" :> "<" :< ">=" :>= "<=" :<=})
 
+(defn parse-concrete-string
+  "concreteString = QM concreteStringCharacters QM
+  matchSearchTermSet = QM ws matchSearchTerm *(mws matchSearchTerm) ws QM
+  Return the string between the quotation marks, with its escaped quotation
+  marks, backslashes and asterisks unescaped."
+  [loc]
+  (let [s (zx/text loc)]
+    (str/replace (subs s 1 (dec (count s))) #"\\([\"\\*])" "$1")))
+
+(defn parse-concrete-search-term
+  "concreteString = QM concreteStringCharacters QM
+  typedSearchTerm = ( [ match ws : ws ] matchSearchTermSet ) / ( wild ws : ws wildSearchTermSet )
+  Return [:wild s] for a wildcard search term, or [:= s] for a concrete string
+  or the exact string of a match search term."
+  [loc]
+  (cond
+    (= :concreteString (:tag (zip/node loc)))
+    [:= (parse-concrete-string loc)]
+
+    (zx/xml1-> loc :wildSearchTermSet)
+    [:wild (zx/xml1-> loc :wildSearchTermSet :wildSearchTerm zx/text)]
+
+    :else
+    [:= (zx/xml1-> loc :matchSearchTermSet parse-concrete-string)]))
+
 (defn extract-attribute-constraint
   "Extract a group constraint tuple from a single eclAttribute XML node.
   Returns [op attribute-ids value] for use with [[group-constraints-satisfied?]],
   with the cardinality of the attribute appended when one is given.
+  A string comparison gives a string value, a wildcard search term with the
+  op :wild or :not-wild, or a vector of [op value] search terms with the op
+  :any-of or :none-of; a boolean comparison gives a boolean value.
   `attribute-ids` is either a set of concept ids or the keyword `:wildcard`
   (when the attribute name was `*`).
   Throws for syntax that cannot be faithfully represented by the current
@@ -1026,13 +1070,24 @@
               [(ecl-numeric-op->keyword numeric-operator) attribute-ids
                (Double/parseDouble (zx/xml1-> loc :numericValue zx/text))])
 
+            (and wildcard? (or string-operator boolean-operator))
+            (throw (ex-info "string or boolean comparison with wildcard attribute name not supported"
+                            {:error :not-supported, :s (zx/text loc)}))
+
             string-operator
-            (throw (ex-info "string concrete refinements within an ECL attribute group not yet supported"
-                            {:error :not-supported, :s (zx/text loc), :reason :string-in-group}))
+            (let [equals? (= "=" string-operator)
+                  [[term-op s] :as terms] (mapv parse-concrete-search-term
+                                                (concat (zx/xml-> loc :concreteString)
+                                                        (zx/xml-> loc :concreteStringSet :concreteString)
+                                                        (zx/xml-> loc :typedSearchTerm)
+                                                        (zx/xml-> loc :typedSearchTermSet :typedSearchTerm)))]
+              (cond
+                (next terms)     [(if equals? :any-of :none-of) attribute-ids terms]
+                (= :wild term-op) [(if equals? :wild :not-wild) attribute-ids s]
+                :else            [(if equals? := :!=) attribute-ids s]))
 
             boolean-operator
-            (throw (ex-info "boolean concrete refinements within an ECL attribute group not yet supported"
-                            {:error :not-supported, :s (zx/text loc), :reason :boolean-in-group}))
+            [(if (= "=" boolean-operator) := :!=) attribute-ids (some? (zx/xml1-> loc :booleanValue :true))]
 
             :else
             (throw (ex-info "unsupported attribute operator within an ECL attribute group"
@@ -1073,8 +1128,18 @@
             :not-in presence-query
             :minus  presence-query
             :*      presence-query
-            :=   (q-or-or-none (map #(search/q-concrete= % value) attribute-ids))
-            :!=  (q-or-or-none (map #(search/q-concrete!= % value) attribute-ids))
+            :=   (q-or-or-none (map #(if (number? value)
+                                         (search/q-concrete= % value)
+                                         (search/q-concrete-string= % (str value)))
+                                      attribute-ids))
+            :!=  (q-or-or-none (map #(if (number? value)
+                                         (search/q-concrete!= % value)
+                                         (search/q-concrete-exists %))
+                                      attribute-ids))
+            :wild     (q-or-or-none (map search/q-concrete-exists attribute-ids))
+            :not-wild (q-or-or-none (map search/q-concrete-exists attribute-ids))
+            :any-of   (q-or-or-none (map search/q-concrete-exists attribute-ids))
+            :none-of  (q-or-or-none (map search/q-concrete-exists attribute-ids))
             :>   (q-or-or-none (map #(search/q-concrete> % value) attribute-ids))
             :<   (q-or-or-none (map #(search/q-concrete< % value) attribute-ids))
             :>=  (q-or-or-none (map #(search/q-concrete>= % value) attribute-ids))
@@ -1263,10 +1328,10 @@
             (search/q-or (map (fn [type-id] (op type-id v)) attribute-concept-ids))))
 
         string-operator
-        (throw (ex-info "expressions containing string concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
+        (q-ungrouped-constraint ctx (extract-attribute-constraint ctx loc))
 
         boolean-operator
-        (throw (ex-info "expressions containing boolean concrete refinements not yet supported." {:error :not-supported, :s (zx/text loc)}))
+        (q-ungrouped-constraint ctx (extract-attribute-constraint ctx loc))
 
         :else
         (throw (ex-info "expression does not have a supported operator (expression/numeric/string/boolean)." {:error :invalid-value, :s (zx/text loc)})))
