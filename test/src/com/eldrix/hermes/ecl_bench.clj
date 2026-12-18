@@ -34,7 +34,15 @@
    {:title "grouped-eq: grouped = for comparison with grouped-neq"
     :ecl   "< 763158003 : { << 127489000 = << 372687004 }"}
    {:title "member-filter-prefix: refset members with mapTarget prefix"
-    :ecl   "^ 447562003 {{ M mapTarget = \"G\" }}"}])
+    :ecl   "^ 447562003 {{ M mapTarget = \"G\" }}"}
+   {:title "cardinality-any: finding with two or more finding sites"
+    :ecl   "< 404684003 : [2..*] 363698007 = *"}
+   {:title "cardinality-absent: finding with no finding site"
+    :ecl   "< 404684003 : [0..0] 363698007 = *"}
+   {:title "cardinality-value: two or more finding sites that are anatomical structures"
+    :ecl   "< 404684003 : [2..*] 363698007 = < 91723000"}
+   {:title "cardinality-grouped: as cardinality-value, within one group"
+    :ecl   "< 404684003 : { [2..*] 363698007 = < 91723000 }"}])
 
 (deftest ^:benchmark bench-ecl
   (doseq [{:keys [title ecl]} shapes]
