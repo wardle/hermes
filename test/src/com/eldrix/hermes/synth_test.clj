@@ -320,7 +320,7 @@
           "Expansion returns the preferred synonym of a concept matched through another description")
       (is (empty? (hermes/ecl->concept-ids svc "* {{ term = \"nos\" }}"))
           "Only active descriptions match by default")
-      (is (= #{9826008} (hermes/ecl->concept-ids svc "* {{ term = \"conjunctivitis\", active = * }}"))
+      (is (= #{22298006 9826008} (hermes/ecl->concept-ids svc "* {{ term = (\"nos\" \"conjunctivitis\"), active = * }}"))
           "A description filter of active = * matches active and inactive descriptions"))))
 
 (comment
