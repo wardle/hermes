@@ -184,7 +184,8 @@ Reference set field selection (`^ [targetComponentId] ...`) is not supported.
 
 The reverse flag (`R`) is supported on simple attributes. It is not yet 
 supported in combination with cardinality constraints, within an attribute 
-group, or with a wildcard attribute name (`R * = ...`).
+group, or with a wildcard attribute name (`R * = ...`). It is rejected with 
+a concrete value (`R 1142135004 = #250`), as a value is not a concept.
 
 ### Description filters
 

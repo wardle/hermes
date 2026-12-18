@@ -357,6 +357,8 @@
    {:ecl "< 373873005 |pharmaceutical / biologic product| : 111115 |trade name| = \"PANADOL\"" :error :invalid-code}
    ;; cardinality + reverse flag (from snomed.org/ecl section 6.3)
    {:ecl "< 105590001 |Substance| : [3..3] R 127489000 |Has active ingredient| = *" :error :not-supported}
+   ;; reverse flag with a concrete value — the reverse selects a source concept, and a value is not a concept
+   {:ecl "< 763158003 : R 1142135004 = #250" :error :not-supported}
    ;; reverse flag inside an attribute group — cannot be faithfully represented
    {:ecl "<< 27658006 : { R 116676008 = 79654002 }" :error :not-supported}
    ;; refset field selection (from snomed.org/ecl section 6.6)

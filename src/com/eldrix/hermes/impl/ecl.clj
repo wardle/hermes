@@ -1319,6 +1319,9 @@
                  (parse-attribute-not-equals ctx cardinality reverse-flag? attribute-concept-ids loc))
           (throw (ex-info (str "unsupported expression operator " expression-operator) {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
 
+        reverse-flag?
+        (throw (ex-info "reverse flag with a concrete value not supported" {:error :not-supported, :s (zx/text loc)}))
+
         numeric-operator
         (cond
           wildcard?
