@@ -35,6 +35,12 @@
                  ch.qos.logback/logback-classic {:mvn/version "1.6.8"}
                  io.pedestal/pedestal.service   {:mvn/version "1.0.0"}
                  io.pedestal/pedestal.jetty     {:mvn/version "1.0.0"}}
+   ;; Pedestal 1.0.0 pins Jetty 12.0.36, which has CVE-2026-12611 and CVE-2026-19203
+   :override-deps {org.eclipse.jetty/jetty-server                                       {:mvn/version "12.0.40"}
+                   org.eclipse.jetty/jetty-alpn-server                                  {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.http2/jetty-http2-server                           {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.ee10/jetty-ee10-servlet                            {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.ee10.websocket/jetty-ee10-websocket-jakarta-server {:mvn/version "12.0.40"}}
    :main-opts   ["-m" "com.eldrix.hermes.cmd.core"]}
 
   :dev
@@ -71,6 +77,12 @@
                                                                                       net.sourceforge.owlapi/owlapi-oboformat
                                                                                       net.sourceforge.owlapi/owlapi-tools]}
                  io.github.liveontologies/elk-owlapi      {:mvn/version "0.6.0"}}
+   ;; Pedestal 1.0.0 pins Jetty 12.0.36, which has CVE-2026-12611 and CVE-2026-19203
+   :override-deps {org.eclipse.jetty/jetty-server                                       {:mvn/version "12.0.40"}
+                   org.eclipse.jetty/jetty-alpn-server                                  {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.http2/jetty-http2-server                           {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.ee10/jetty-ee10-servlet                            {:mvn/version "12.0.40"}
+                   org.eclipse.jetty.ee10.websocket/jetty-ee10-websocket-jakarta-server {:mvn/version "12.0.40"}}
    :main-opts   ["-m" "cognitect.test-runner"]
    :exec-fn     cognitect.test-runner.api/test}
 
