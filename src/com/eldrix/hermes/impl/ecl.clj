@@ -1418,6 +1418,20 @@
     (search/q-and (conj filter-constraints base-query))
     base-query))
 
+(s/fdef apply-description-filter-constraints
+  :args (s/cat :base-query ::query :ctx ::ctx :filter-constraints (s/coll-of ::query)))
+(defn apply-description-filter-constraints
+  "Return a query for the concepts of `base-query` that have, for each
+  description filter constraint, at least one matching description. The
+  descriptions that match different constraints may differ (ECL §6.8)."
+  [base-query ctx filter-constraints]
+  (if (seq filter-constraints)
+    (->> filter-constraints
+         (map #(realise-concept-ids ctx (search/q-and [base-query %])))
+         (reduce set/intersection)
+         (search/q-concept-ids))
+    base-query))
+
 (s/fdef apply-history-supplement
   :args (s/cat :base-query ::query :ctx ::ctx :history-supplement (s/nilable ::query)))
 (defn apply-history-supplement
@@ -1655,7 +1669,7 @@
     ;; now take base query (as 'b') and process according to the constraints
     (-> base-query
         (apply-filter-constraints ctx concept-filter-constraints)
-        (apply-filter-constraints ctx description-filter-constraints)
+        (apply-description-filter-constraints ctx description-filter-constraints)
         (apply-history-supplement ctx history-supplement))))
 
 (defn parse-refined-expression-constraint

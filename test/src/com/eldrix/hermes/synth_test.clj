@@ -257,6 +257,34 @@
       (is (= #{64572001 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active true}))))
       (is (= #{6118003 73211009 22298006} (set (mcp/call-tool svc "refset_members" {:refset_id 991411000000109 :active false})))))))
 
+(deftest test-description-filters
+  (let [{:keys [release-path db-path]} *paths*
+        concepts (map #(gen/generate (rf2/gen-concept {:id % :active true})) [22298006 9826008])
+        descriptions (for [[id conceptId active term] [[37436014 22298006 true "Myocardial infarction"]
+                                                        [37443015 22298006 true "Heart attack"]
+                                                        [37440017 22298006 false "Heart attack, NOS"]
+                                                        [17160012 9826008 true "Conjunctivitis"]
+                                                        [3778734018 9826008 true "Pink eye disease"]]]
+                       (gen/generate (rf2/gen-description {:id id :conceptId conceptId :active active :term term
+                                                           :typeId snomed/Synonym :languageCode "en"})))
+        preferred (hgen/make-language-refset-items [(first descriptions)] {:refsetId 999001261000000100 :active true
+                                                                           :acceptabilityId snomed/Preferred})]
+    (write-components release-path "sct2_Concept_Snapshot_GB1000000_20180401.txt" concepts)
+    (write-components release-path "sct2_Description_Snapshot_GB1000000_20180401.txt" descriptions)
+    (write-components release-path "der2_cRefset_LanguageSnapshot-en-GB_GB1000000_20180401.txt" preferred)
+    (hermes/import-snomed (str db-path) [(str release-path)])
+    (hermes/compact (str db-path))
+    (hermes/index (str db-path))
+    (with-open [svc (hermes/open (str db-path) {:default-locale "en-GB"})]
+      (is (= #{9826008} (hermes/ecl->concept-ids svc "* {{ term = \"eye\" }} {{ term = wild:\"*itis\" }}"))
+          "Each filter constraint may match a different description")
+      (is (= #{9826008} (hermes/ecl->concept-ids svc "* MINUS * {{ term = \"heart attack\" }}"))
+          "MINUS removes concepts, not descriptions")
+      (is (= #{22298006} (hermes/ecl->concept-ids svc "* {{ term = \"heart\" }} AND * {{ term = \"myocardial\" }}"))
+          "AND intersects concepts, not descriptions")
+      (is (= ["Myocardial infarction"] (map :term (hermes/expand-ecl* svc "* {{ term = \"heart attack\" }}" [999001261000000100])))
+          "Expansion returns the preferred synonym of a concept matched through another description"))))
+
 (comment
   (run-tests)
   (temporary-paths-fixture test-localisation :delete? false)
