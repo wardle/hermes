@@ -1320,9 +1320,16 @@
           (throw (ex-info (str "unsupported expression operator " expression-operator) {:error :invalid-value, :s (zx/text loc), :eclAttributeName ecl-attribute-name})))
 
         numeric-operator
-        (if wildcard?
+        (cond
+          wildcard?
           (throw (ex-info "numeric comparison with wildcard attribute name not supported; use an explicit attribute"
                           {:error :not-supported, :s (zx/text loc), :operator numeric-operator}))
+          ;; the index does not count concrete values, so it decides only
+          ;; the default `[1..*]`; otherwise count the matching values in
+          ;; the store
+          (and cardinality (not= {:min-value 1, :max-value Integer/MAX_VALUE} cardinality))
+          (q-ungrouped-constraint ctx (extract-attribute-constraint ctx loc))
+          :else
           (let [v (Double/parseDouble (zx/xml1-> loc :numericValue zx/text))
                 op (concrete-numeric-comparison-ops numeric-operator)]
             (search/q-or (map (fn [type-id] (op type-id v)) attribute-concept-ids))))

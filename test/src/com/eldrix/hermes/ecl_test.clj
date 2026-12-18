@@ -652,6 +652,11 @@
       (is (not (one 235865005)))
       (is (set/subset? (ids "< 64572001: [2..*] 363698007 = << 10200004") two+)
           "Every attribute that matches a value matches any value")))
+  (testing "Attribute cardinality applies to a numeric value"
+    (let [ids #(hermes/ecl->concept-ids *svc* %)]
+      (is (= (set/difference (ids "< 763158003") (ids "< 763158003: 1142135004 = #250"))
+             (ids "< 763158003: [0..0] 1142135004 = #250"))
+          "[0..0] is the focus without any matching attribute")))
   (testing "Attribute cardinality composes with AND and MINUS"
     (let [ids     #(hermes/ecl->concept-ids *svc* %)
           refined "(< 64572001: [2..*] 363698007 = << 10200004)"
