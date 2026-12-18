@@ -2,6 +2,18 @@
 
 This log documents significant changes for each release.
 
+## Not yet released
+
+* Support ECL v2.3. Add refsetContainingAny (`^R`), exact strings in attribute refinements, and `active = *` in concept, description and member filters. Evaluate `> *` and `>! *` as every concept with a subtype, and top and bottom of set on a single concept (`!!> 24700007`). Accept the v2.2 `match:` and `wild:` search terms in refinements. Speed up `!!< *`.
+* Fix ECL description filters, which were evaluated per description rather than per concept. Each `{{ }}` filter constraint may now be satisfied by a different description of a concept, as the specification requires. `AND` and `MINUS` act on concepts rather than descriptions. `expand-ecl*`, `expand-ecl` and `search` with a constraint no longer drop concepts whose matching description is not the preferred synonym, which affected the HTTP `/v1/snomed/expand` endpoint and the MCP `expand_ecl` tool. A description filter now matches only active descriptions unless it includes an active filter
+* Fix `OR` between ungrouped attributes in an ECL refinement: `< A : b = c OR d = e` was evaluated as `< A : b = c`
+* Fix ECL attribute cardinality. `[n..m] A = V` counted the distinct values of `A`; it now counts the attributes whose value matches `V`, counting a value once in each relationship group in which it appears. Cardinality on a numeric value (`[0..0] A = #250`) was ignored and is now applied
+* Extend ECL coverage: cardinality on an attribute group (`[2..*] { a = b }`) and on an attribute within a group (`{ [0..0] a = b }`), `OR` and brackets within an attribute group (`{ (a = b, c = d) OR e = f }`), and boolean values in attribute refinements (`A = true`). Each was rejected as not supported. String and boolean values are evaluated both ungrouped and within an attribute group
+* Reject ECL that was evaluated without error to a result that did not mean what was written. A member filter without memberOf, as in `( ^ A OR ^ B ) {{ M ... }}`, was ignored. A refinement that mixes `AND` and `OR` without brackets is ambiguous, and the specification requires brackets. A reverse flag with a concrete value (`R A = #250`) was ignored. MemberOf on a language reference set (`^ 900000000000509007`) returned no concepts, as its members are descriptions. Each now throws
+* Fix member filters on a wildcard memberOf: `^ * {{ M ... }}` ignored the filter, or threw Lucene's `TooManyNestedClauses` on a database with many reference sets. `^ ( expression ) {{ M ... }}` over many reference sets is no longer subject to that limit
+* Match ECL wildcard search terms (`wild:"..."`) in time linear in the length of each description, using RE2J rather than `java.util.regex`. A term with many wildcards, such as thirty `*` before a literal, took time exponential in that length
+* Add a count of relationships for each attribute type to the search index, from which attribute cardinality is decided where possible. An index built by an earlier version continues to work: the count is then read from the store, with the same results. Re-index to add it
+
 ## [1.4.1651] - 2026-12-15
 
 * Fix import of the UK edition 43.2.0: tolerate a missing trailing `guideURL` column in MRCM domain reference set rows where that value is empty
