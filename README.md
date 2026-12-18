@@ -16,7 +16,7 @@ no Elasticsearch, no PostgreSQL.
 It provides:
 
 * fast full-text search with autocompletion, locale-aware synonyms and ECL constraints
-* full [Expression Constraint Language (ECL)](http://snomed.org/ecl) v2.3 — query the ontology by structure, not just text
+* [Expression Constraint Language (ECL)](http://snomed.org/ecl) v2.3 — query the ontology by structure, not just text
 * inference and subsumption — "is this concept a type of X?" in microseconds
 * cross-mapping to and from ICD-10, Read codes, OPCS and arbitrary reference sets
 * SNOMED CT compositional grammar — parse, validate, render and normalize expressions
