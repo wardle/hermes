@@ -5,7 +5,9 @@
             [com.eldrix.hermes.cmd.server :as server]
             [com.eldrix.hermes.core :as hermes]
             [io.pedestal.connector.test :refer [response-for]]
-            [io.pedestal.http.route :as route]))
+            [io.pedestal.http.route :as route])
+  (:import (java.net ServerSocket URI)
+           (java.net.http HttpClient HttpClient$Version HttpRequest HttpResponse$BodyHandlers)))
 
 (def ^:dynamic *svc* nil)
 (def ^:dynamic *connector* nil)
@@ -92,6 +94,17 @@
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007"))))))
     (testing "invalid conceptId returns 400"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007&conceptId=abc"))))))))
+
+(deftest ^:live cleartext-http2-disabled
+  (let [port (with-open [socket (ServerSocket. 0)] (.getLocalPort socket))
+        connector (server/start! *svc* {:port port :join? false})]
+    (try
+      (let [client (-> (HttpClient/newBuilder) (.version HttpClient$Version/HTTP_2) (.build))
+            request (.build (HttpRequest/newBuilder (URI. (str "http://localhost:" port "/v1/snomed/status"))))
+            response (.send client request (HttpResponse$BodyHandlers/discarding))]
+        (is (= HttpClient$Version/HTTP_1_1 (.version response))))
+      (finally
+        (server/stop! connector)))))
 
 (comment
   (def *svc* (hermes/open "snomed.db"))

@@ -411,7 +411,7 @@
          content-neg-intc
          entity-render])
       (conn/with-routes (routes svc))
-      (jetty/create-connector {:join? join?})))
+      (jetty/create-connector {:join? join? :container-options {:h2c? false}})))
 
 (defn start! [svc config]
   (conn/start! (create-connector svc config)))
