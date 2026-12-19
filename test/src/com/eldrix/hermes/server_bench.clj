@@ -43,9 +43,9 @@
 
 (defn- run-wrk
   "Run wrk and print its output."
-  [url & {:keys [threads connections duration]
-          :or   {threads 2 connections 10 duration "10s"}}]
-  (println (proc/exec "wrk" (str "-t" threads) (str "-c" connections) (str "-d" duration) "--latency" url))
+  [url & {:keys [threads connections duration timeout]
+          :or   {threads 2 connections 10 duration "10s" timeout "2s"}}]
+  (println (proc/exec "wrk" (str "-t" threads) (str "-c" connections) (str "-d" duration) "--timeout" timeout "--latency" url))
   (flush))
 
 (def benchmarks
@@ -59,6 +59,7 @@
    {:label "Search: diabetes"      :path "/v1/snomed/search?s=diabetes+type+2&maxHits=10"}
    {:label "Search: asthma"        :path "/v1/snomed/search?s=asthma&maxHits=10"}
    {:label "ECL: <73211009"        :path "/v1/snomed/expand?ecl=%3C73211009"}
+   {:label "ECL: <<64572001"       :path "/v1/snomed/expand?ecl=%3C%3C64572001" :threads 2 :connections 4 :duration "30s" :timeout "60s"}
    {:label "Map to ICD-10"         :path "/v1/snomed/concepts/22298006/map/447562003"}
    {:label "Concept (50 conn)"     :path "/v1/snomed/concepts/22298006"       :threads 4 :connections 50}
    {:label "Search (50 conn)"      :path "/v1/snomed/search?s=heart+attack&maxHits=10" :threads 4 :connections 50}])
