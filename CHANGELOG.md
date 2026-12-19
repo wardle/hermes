@@ -13,6 +13,9 @@ This log documents significant changes for each release.
 * Fix member filters on a wildcard memberOf: `^ * {{ M ... }}` ignored the filter, or threw Lucene's `TooManyNestedClauses` on a database with many reference sets. `^ ( expression ) {{ M ... }}` over many reference sets is no longer subject to that limit
 * Match ECL wildcard search terms (`wild:"..."`) in time linear in the length of each description, using RE2J rather than `java.util.regex`. A term with many wildcards, such as thirty `*` before a literal, took time exponential in that length
 * Add a count of relationships for each attribute type to the search index, from which attribute cardinality is decided where possible. An index built by an earlier version continues to work: the count is then read from the store, with the same results. Re-index to add it
+* Upgrade Jetty in the server and uberjar to 12.0.40, for CVE-2026-12611 (HTTP/2 thread exhaustion) and CVE-2026-19203 (request smuggling via LF in chunk extensions). Pedestal 1.0.0 brings Jetty 12.0.36
+* Disable HTTP/2 over cleartext (h2c) in the server, which Pedestal's Jetty connector enables by default. The server now serves HTTP/1.1 only
+* Fix the server running out of memory on large responses. JSON and EDN responses are now written straight to the connection, rather than built as a string and then copied to a byte array. A single `/v1/snomed/expand?ecl=*` request exhausted a 1 GB heap
 
 ## [1.4.1651] - 2026-12-15
 
