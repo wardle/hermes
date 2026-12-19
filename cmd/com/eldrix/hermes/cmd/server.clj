@@ -8,6 +8,7 @@
 (ns com.eldrix.hermes.cmd.server
   (:require [clojure.core.match :as match]
             [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging.readable :as log]
             [com.eldrix.hermes.core :as hermes]
@@ -38,12 +39,21 @@
   (get-in ctx [:request :accept :field] "application/json"))
 
 (defn transform-content
+  "Return `body` as a response body of `content-type`. EDN and JSON are
+  returned as functions that write to an output stream, so the serialised
+  form is never built in memory."
   [body content-type]
   (case content-type
     "text/html" body
     "text/plain" body
-    "application/edn" (.getBytes (pr-str body) "UTF-8")
-    "application/json" (.getBytes (json/write-str body) "UTF-8")))
+    "application/edn" (fn [os]
+                        (let [w (io/writer os)]
+                          (binding [*out* w] (pr body))
+                          (.flush w)))
+    "application/json" (fn [os]
+                         (let [w (io/writer os)]
+                           (json/write body w)
+                           (.flush w)))))
 
 (defn coerce-to
   [resp content-type]
