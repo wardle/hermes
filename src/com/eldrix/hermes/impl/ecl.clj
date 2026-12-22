@@ -680,8 +680,10 @@
 (defn parse-attribute--expression
   [ctx {min-value :min-value max-value :max-value :as cardinality} reverse-flag? attribute-concept-ids loc]
   (let [sub-expression (zx/xml1-> loc :subExpressionConstraint (partial parse-subexpression-constraint ctx))
-        attribute-query (when-not (and cardinality (zero? min-value)) (make-attribute-query ctx sub-expression attribute-concept-ids))
-        cardinality-queries (when cardinality (seq (remove nil? (map #(search/q-attribute-count % min-value max-value) attribute-concept-ids))))]
+        ;; a minimum of zero is only `[0..0]` here, for which every attribute must be absent
+        absent? (and cardinality (zero? min-value))
+        attribute-query (when-not absent? (make-attribute-query ctx sub-expression attribute-concept-ids))
+        cardinality-queries (when absent? (seq (map #(search/q-attribute-count % min-value max-value) attribute-concept-ids)))]
     (cond
       ;; we are not trying to implement edge case of an expression containing both cardinality and reversal, at least not yet
       ;; see https://confluence.ihtsdotools.org/display/DOCECL/6.3+Cardinality for how it *should* work
@@ -692,10 +694,6 @@
       ;; specified to build a list of concept identifiers from which to build a query.
       reverse-flag?
       (process-dotted ctx (realise-concept-ids ctx sub-expression) [(search/q-concept-ids attribute-concept-ids)])
-
-      ;; if we have cardinality, add a clause to ensure we have the right count for those properties
-      (and attribute-query cardinality-queries)
-      (search/q-and (conj cardinality-queries attribute-query))
 
       attribute-query
       attribute-query

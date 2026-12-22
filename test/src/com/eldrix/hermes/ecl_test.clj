@@ -635,6 +635,8 @@
           two+  (ids "< 64572001: [2..*] 363698007 = << 10200004")]
       (is (= any (ids "< 64572001: [1..*] 363698007 = << 10200004"))
           "[1..*] is the default attribute cardinality")
+      (is (= (ids "< 64572001: << 47429007 = *") (ids "< 64572001: [1..*] << 47429007 = *"))
+          "[1..*] needs only one of the attributes that an attribute name matches")
       (is (= any (set/union one two+)))
       (is (empty? (set/intersection one two+)))
       (is (= (set/difference focus any) (ids "< 64572001: [0..0] 363698007 = << 10200004"))
