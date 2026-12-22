@@ -17,7 +17,8 @@
             [com.eldrix.hermes.impl.scg :as scg]
             [com.eldrix.hermes.impl.store :as store]
             [com.eldrix.hermes.snomed :as snomed])
-  (:import (java.io Closeable)
+  (:import (com.eldrix.hermes.snomed MRCMAttributeDomainRefsetItem)
+           (java.io Closeable)
            (java.lang.reflect Field)
            (java.util Map Set)
            (java.util.concurrent.locks ReentrantLock)
@@ -126,6 +127,35 @@
     (if (= :subtype-of (:cf/definition-status cf-expression))
       (.getOWLSubClassOfAxiom factory lhs rhs)
       (.getOWLEquivalentClassesAxiom factory ^OWLClassExpression lhs ^OWLClassExpression rhs))))
+
+;;;; ── Role grouping ──
+
+(defn- never-grouped?
+  "True if the MRCM says that an attribute is not used in a role group."
+  [store attribute-id]
+  (boolean (some #(and (instance? MRCMAttributeDomainRefsetItem %) (:active %) (not (:grouped %)))
+                 (store/component-refset-items store attribute-id))))
+
+(defn group-attributes
+  "Put each ungrouped attribute of a CF expression in a role group of its own,
+  unless it is one that is never grouped, and take those that are never grouped
+  out of any group. SNOMED CT definitions follow this rule, so expressions must
+  follow it too, or the reasoner cannot match them. Applies also to nested
+  expressions.
+
+  See: SNOMED OWL Toolkit OntologyService"
+  [store {:cf/keys [ungrouped groups] :as cf-expression}]
+  (let [nested    (fn [[type-id [tag value] :as attr]]
+                    (if (= :expression tag) [type-id [tag (group-attributes store value)]] attr))
+        never?    (fn [[type-id _]] (never-grouped? store type-id))
+        ungrouped (map nested ungrouped)
+        groups    (map #(map nested %) groups)
+        ungrouped* (into #{} (filter never?) (concat ungrouped (mapcat identity groups)))
+        groups*    (into #{} (comp (map #(into #{} (remove never?) %)) (filter seq))
+                         (concat (map vector ungrouped) groups))]
+    (cond-> (dissoc cf-expression :cf/ungrouped :cf/groups)
+      (seq ungrouped*) (assoc :cf/ungrouped ungrouped*)
+      (seq groups*)    (assoc :cf/groups groups*))))
 
 ;;;; ── OWL String Parsing / Rendering ──
 
@@ -487,7 +517,7 @@
 
 (defn- entails-subsumption?
   "Whether CF expression `a` subsumes `b`. A :subtype-of expression subsumes
-  nothing, as it does not say what is sufficient to be one."
+  nothing, because it gives necessary conditions but not sufficient ones."
   [^OWLDataFactory factory ^DefaultPrefixManager pm ^OWLReasoner reasoner a b]
   (and (not= :subtype-of (:cf/definition-status a))
        (.isEntailed reasoner ^OWLAxiom (.getOWLSubClassOfAxiom factory
@@ -533,26 +563,29 @@
    property-chains]
   Reasoner
   (-classify [_ cf-expression]
-    (.lock lock)
-    (try
-      (let [result (query-classification ontology factory prefix-manager reasoner cf-expression)]
-        (.clear (individual-type-nodes reasoner))
-        result)
-      (finally
-        (.unlock lock))))
+    (let [cf-expression (group-attributes store cf-expression)]
+      (.lock lock)
+      (try
+        (let [result (query-classification ontology factory prefix-manager reasoner cf-expression)]
+          (.clear (individual-type-nodes reasoner))
+          result)
+        (finally
+          (.unlock lock)))))
   (-subsumes? [_ cf-a cf-b]
-    (.lock lock)
-    (try
-      (let [a-subs-b (entails-subsumption? factory prefix-manager reasoner cf-a cf-b)
-            b-subs-a (entails-subsumption? factory prefix-manager reasoner cf-b cf-a)]
-        (.clear (individual-type-nodes reasoner))
-        (cond
-          (and a-subs-b b-subs-a) :equivalent
-          a-subs-b                :subsumes
-          b-subs-a                :subsumed-by
-          :else                   :not-subsumed))
-      (finally
-        (.unlock lock))))
+    (let [a (group-attributes store cf-a)
+          b (group-attributes store cf-b)]
+      (.lock lock)
+      (try
+        (let [a-subs-b (entails-subsumption? factory prefix-manager reasoner a b)
+              b-subs-a (entails-subsumption? factory prefix-manager reasoner b a)]
+          (.clear (individual-type-nodes reasoner))
+          (cond
+            (and a-subs-b b-subs-a) :equivalent
+            a-subs-b                :subsumes
+            b-subs-a                :subsumed-by
+            :else                   :not-subsumed))
+        (finally
+          (.unlock lock)))))
   (-necessary-normal-form [this cf-expression]
     (check-focus-concepts ontology factory prefix-manager cf-expression)
     (let [{:keys [equivalent-concepts direct-super-concepts]} (-classify this cf-expression)
@@ -561,7 +594,7 @@
                    (or (not-empty direct-super-concepts) equivalent-concepts) ;; the root has no supertypes
                    {:ungrouped (into #{} (mapcat :ungrouped) inherited)
                     :groups    (into #{} (mapcat :groups) inherited)}
-                   cf-expression)))
+                   (group-attributes store cf-expression))))
   (-close [_] (.dispose reasoner))
   Closeable
   (close [this] (-close this)))

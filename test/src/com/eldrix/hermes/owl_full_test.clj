@@ -119,20 +119,3 @@
           "more specific attribute value is subsumed")
       (is (not (owl-sub? "64572001 : 363698007 = 39607008" "64572001 : 363698007 = 64033007"))
           "unrelated attribute values — no subsumption"))))
-
-;;;; ── NNF semantic correctness ──
-
-(deftest ^:live ^:slow oracle-nnf
-  (doseq [expr-str ["80146002"
-                     "80146002 : 272741003 = 7771000"
-                     "83152002"]]
-    (testing (str "NNF equivalence: " expr-str)
-      (let [cf  (scg/ctu->cf (scg/str->ctu expr-str))
-            nnf (owl/necessary-normal-form *reasoner* cf)
-            fwd (owl/subsumes? *reasoner* cf nnf)
-            nnf-eq (assoc nnf :cf/definition-status :equivalent-to)
-            rev (owl/subsumes? *reasoner* nnf-eq cf)]
-        (is (contains? #{:equivalent :subsumes} fwd)
-            (str "original should subsume NNF. Got: " fwd))
-        (is (contains? #{:equivalent :subsumes} rev)
-            (str "NNF (as equiv) should subsume original. Got: " rev))))))

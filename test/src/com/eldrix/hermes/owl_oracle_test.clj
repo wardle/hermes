@@ -1,13 +1,16 @@
 (ns com.eldrix.hermes.owl-oracle-test
   "OWL reasoning tests using a subset reasoner (filtered to test concepts).
-  Includes classification tests and oracle cross-checks of structural
-  subsumption against the OWL reasoner.
+  Includes classification tests, comparison with the answers of the SNOMED OWL
+  Toolkit, and oracle cross-checks of structural subsumption against the OWL
+  reasoner.
 
   The structural side normalizes internally (scg/subsumes? calls ctu->cf+normalize).
   The OWL side uses ctu->cf to preserve concept identity — the reasoner already
   knows concept definitions from the ontology, so normalization would lose
   information."
-  (:require [clojure.spec.gen.alpha :as gen]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.spec.gen.alpha :as gen]
             [clojure.spec.test.alpha :as stest]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [com.eldrix.hermes.impl.owl :as owl]
@@ -66,10 +69,23 @@
     118185001                                               ;; Finding related to pregnancy
     1306891009})                                            ;; Abacavir 600 mg and lamivudine 300 mg oral tablet
 
+(def ^:private toolkit-cases
+  "Expressions with the answers of the SNOMED OWL Toolkit."
+  (edn/read-string (slurp (io/resource "owl-toolkit-reference.edn"))))
+
+(defn- toolkit-concept-ids
+  "The concepts in the Toolkit cases, and the values of their attributes."
+  [st]
+  (let [ids (into #{} (mapcat (fn [{:keys [expression nnf equivalents subsumes]}]
+                                (concat equivalents subsumes
+                                        (map parse-long (re-seq #"(?<!#)\b\d+" (str expression " " nnf))))))
+                  toolkit-cases)]
+    (into ids (mapcat #(mapcat val (store/parent-relationships st %))) ids)))
+
 (defn- make-item-filter
   "Build an item filter that includes all ancestors of the test concepts."
   [st]
-  (let [all-ids (store/all-parents st test-concept-ids)]
+  (let [all-ids (store/all-parents st (into test-concept-ids (toolkit-concept-ids st)))]
     (fn [item] (contains? all-ids (:referencedComponentId item)))))
 
 ;;;; ── Fixture ──
@@ -178,7 +194,9 @@
   (testing "the root concept has no supertypes, so is its own focus concept"
     (is (= {:cf/definition-status :subtype-of, :cf/focus-concepts #{138875005}}
            (nnf "138875005"))))
-  (testing "a concept without an OWL axiom is an error"
+  (testing "an attribute that is never grouped is taken out of a group"
+    (is (= (nnf "80146002 : 272741003 = 7771000") (nnf "80146002 : { 272741003 = 7771000 }"))))
+  (testing "a focus concept without an OWL axiom is an error"
     (is (thrown? Exception (nnf "26178411000001108")))))
 
 (deftest ^:live reasoner-memory
@@ -516,44 +534,19 @@
                 (seq (:direct-super-concepts norm-result)))
             "normalized form should classify")))))
 
-;;;; ── NNF semantic validation ──
+;;;; ── Comparison with the SNOMED OWL Toolkit ──
 
-(deftest ^:live oracle-nnf-semantic-correctness
-  (testing "NNF is semantically equivalent to original expression"
-    (doseq [expr-str ["80146002"
-                      "80146002 : 272741003 = 7771000"
-                      "83152002"]]
-      (testing (str "NNF equivalence: " expr-str)
-        (let [cf (scg/ctu->cf (scg/str->ctu expr-str))
-              nnf (owl/necessary-normal-form *reasoner* cf)
-              fwd (owl/subsumes? *reasoner* cf nnf)
-              nnf-eq (assoc nnf :cf/definition-status :equivalent-to)
-              rev (owl/subsumes? *reasoner* nnf-eq cf)]
-          (is (contains? #{:equivalent :subsumes} fwd)
-              (str "original should subsume NNF (NNF at least as specific). Got: " fwd
-                   "\nNNF: " (pr-str nnf)))
-          (is (contains? #{:equivalent :subsumes} rev)
-              (str "NNF (as equiv) should subsume original (NNF at least as general). Got: " rev
-                   "\nNNF: " (pr-str nnf)))))))
-  (testing "NNF contains inherited relationships from store"
-    (let [cf (scg/ctu->cf (scg/str->ctu "80146002"))
-          nnf (owl/necessary-normal-form *reasoner* cf)
-          store-rels (store/parent-relationships *store* 80146002)
-          store-methods (get store-rels 260686004)]
-      (is (some (fn [group]
-                  (some (fn [[type-id [_ v]]] (and (= type-id 260686004) (contains? store-methods v)))
-                        group))
-                (:cf/groups nnf))
-          "NNF groups should contain method attributes matching the store")))
-  (testing "NNF preserves user refinements alongside inherited"
-    (let [cf (scg/ctu->cf (scg/str->ctu "80146002 : 272741003 = 7771000"))
-          nnf (owl/necessary-normal-form *reasoner* cf)]
-      (is (contains? (:cf/ungrouped nnf) [272741003 [:concept 7771000]])
-          "laterality should be in NNF")
-      (is (some (fn [group]
-                  (some (fn [[type-id _]] (= type-id 260686004)) group))
-                (:cf/groups nnf))
-          "inherited groups with method attribute should be present"))))
+(deftest ^:live toolkit-agreement
+  (doseq [{:keys [category expression equivalents subsumes] :as toolkit} toolkit-cases]
+    (testing (str category " " expression)
+      (let [cf       (scg/ctu->cf (scg/str->ctu expression))
+            expected (scg/ctu->cf (scg/str->ctu (:nnf toolkit)))
+            result   (owl/classify *reasoner* cf)]
+        (is (= equivalents (:equivalent-concepts result)))
+        (is (= (:cf/focus-concepts expected) (:direct-super-concepts result)))
+        (is (= expected (owl/necessary-normal-form *reasoner* cf)))
+        (doseq [concept-id subsumes]
+          (is (= :subsumes (owl/subsumes? *reasoner* cf (scg/ctu->cf (scg/str->ctu (str concept-id)))))))))))
 
 ;;;; ── Bidirectional subsumption agreement ──
 
