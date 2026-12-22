@@ -321,7 +321,7 @@
 
 (defn- render-refinements
   "Render refinements: ungrouped pairs [name value] are rendered directly,
-  groups (sets of pairs) are rendered with braces."
+  groups (sets of pairs) are rendered with braces, sorted by name."
   [config refinements]
   (let [;; Partition into leading ungrouped pairs and the rest
         ungrouped (vec (take-while vector? refinements))
@@ -330,7 +330,7 @@
                 (when (seq ungrouped)
                   [(str/join "," (map (partial render-attribute config) ungrouped))])
                 (map (fn [group]
-                       (str "{" (str/join "," (map (partial render-attribute config) group)) "}"))
+                       (str "{" (str/join "," (map (partial render-attribute config) (sort-by (comp :conceptId first) group))) "}"))
                      remaining))]
     (str/join "," parts)))
 
