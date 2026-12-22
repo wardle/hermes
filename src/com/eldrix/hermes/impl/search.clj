@@ -764,7 +764,7 @@ items."
   [^String field minimum maximum]
   (cond
     (< maximum minimum)
-    (throw (ex-info "Invalid range." {:field field :minimum minimum :maximum maximum}))
+    (throw (ex-info "Invalid range." {:error :invalid-value :field field :minimum minimum :maximum maximum}))
 
     (and (pos? minimum) (= minimum maximum))
     (IntPoint/newExactQuery field (int minimum))
@@ -829,14 +829,14 @@ items."
   (case accept
     :preferred-in (LongPoint/newExactQuery "preferred-in" refset-id)
     :acceptable-in (LongPoint/newExactQuery "acceptable-in" refset-id)
-    (throw (IllegalArgumentException. (str "unknown acceptability '" accept "'")))))
+    (throw (ex-info (str "unknown acceptability '" accept "'") {:error :invalid-value :accept accept}))))
 
 (defn q-acceptabilityAny
   [accept ^Collection refset-ids]
   (case accept
     :preferred-in (LongPoint/newSetQuery "preferred-in" refset-ids)
     :acceptable-in (LongPoint/newSetQuery "acceptable-in" refset-ids)
-    (throw (IllegalArgumentException. (str "unknown acceptability '" accept "'")))))
+    (throw (ex-info (str "unknown acceptability '" accept "'") {:error :invalid-value :accept accept}))))
 
 (defn q-concrete=
   [type-id n]
