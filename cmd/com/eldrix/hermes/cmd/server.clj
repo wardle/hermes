@@ -253,6 +253,17 @@
              code (get-in ctx [:request :path-params :code])]
          (assoc ctx :result (seq (hermes/reverse-map svc refset-id code)))))}))
 
+(def get-crossmap
+  (intc/interceptor
+    {:name ::get-crossmap
+     :enter
+     (fn [{::keys [svc] :as ctx}]
+       (let [refset-id (Long/parseLong (get-in ctx [:request :path-params :refset-id]))
+             code (get-param (get-in ctx [:request :params]) :code)]
+         (if (str/blank? code)
+           (invalid-request ctx "missing parameter: code")
+           (assoc ctx :result (hermes/reverse-map svc refset-id code)))))}))
+
 (def subsumed-by?
   (intc/interceptor
     {:name ::subsumed-by
@@ -423,6 +434,7 @@
     ["/v1/snomed/concepts/:concept-id/refsets" :get get-concept-reference-sets :constraints {:concept-id #"[0-9]+"}]
     ["/v1/snomed/concepts/:concept-id/map/:refset-id" :get get-map-to :constraints {:concept-id #"[0-9]+" :refset-id #"[0-9]+"}]
     ["/v1/snomed/concepts/:concept-id/subsumed-by/:subsumer-id" :get subsumed-by? :constraints {:concept-id #"[0-9]+" :subsumer-id #"[0-9]+"}]
+    ["/v1/snomed/crossmap/:refset-id" :get get-crossmap :constraints {:refset-id #"[0-9]+"}]
     ["/v1/snomed/crossmap/:refset-id/:code" :get get-map-from :constraints {:refset-id #"[0-9]+"}]
     ["/v1/snomed/search" :get get-search]
     ["/v1/snomed/expand" :get get-expand]

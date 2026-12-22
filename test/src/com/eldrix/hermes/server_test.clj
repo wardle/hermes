@@ -68,6 +68,22 @@
       (let [resp (response-for *connector* :get "/v1/snomed/crossmap/999002271000000101/%23NC")]
         (is (= [{"mapTarget" "#NC"}] (charred/read-json (:body resp))))))))
 
+(deftest ^:live get-crossmap
+  (let [url "/v1/snomed/crossmap/999002271000000101"]
+    (testing "a code that contains a slash"
+      (with-redefs [hermes/reverse-map (fn [_ _ code] [{:mapTarget code}])]
+        (doseq [code ["8033/3" "8033%2F3"]]
+          (let [resp (response-for *connector* :get (str url "?code=" code))]
+            (is (= 200 (:status resp)) code)
+            (is (= [{"mapTarget" "8033/3"}] (charred/read-json (:body resp))) code)))))
+    (testing "a code without a mapping returns an empty array"
+      (let [resp (response-for *connector* :get (str url "?code=nonsense"))]
+        (is (= 200 (:status resp)))
+        (is (= [] (charred/read-json (:body resp))))))
+    (testing "missing, blank or repeated code parameter"
+      (doseq [query ["" "?code=" "?code=G35X&code=E109"]]
+        (is (= 400 (:status (response-for *connector* :get (str url query)))) query)))))
+
 (deftest ^:live necessary-normal-form
   (with-redefs [hermes/necessary-normal-form
                 (constantly {:cf/definition-status :subtype-of

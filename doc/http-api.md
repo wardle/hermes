@@ -31,7 +31,8 @@ Locale-aware endpoints respect the `Accept-Language` header.
 | `GET /v1/snomed/concepts/:id/refsets` | Reference set memberships |
 | `GET /v1/snomed/concepts/:id/subsumed-by/:subsumer-id` | Subsumption check |
 | `GET /v1/snomed/concepts/:id/map/:refset-id` | Cross-map to a target code system or reference set |
-| `GET /v1/snomed/crossmap/:refset-id/:code` | Reverse map from external code to SNOMED |
+| `GET /v1/snomed/crossmap/:refset-id?code=` | Reverse map from external code to SNOMED |
+| `GET /v1/snomed/crossmap/:refset-id/:code` | As above, for a code without a slash |
 | `GET /v1/snomed/search` | Full-text search with ECL constraints |
 | `GET /v1/snomed/expand` | Expand an ECL expression |
 | `GET /v1/snomed/intersect` | Test concept IDs against an ECL expression |
@@ -414,8 +415,15 @@ Try it live: [http://128.140.5.148:8080/v1/snomed/concepts/24700007/map/99900227
 And crossmap back from ICD-10 to SNOMED:
 
 ```shell
-curl -s 'http://localhost:8080/v1/snomed/crossmap/999002271000000101/G35X' | jq .
+curl -s 'http://localhost:8080/v1/snomed/crossmap/999002271000000101?code=G35X' | jq .
 ```
+
+URL-encode the code if it contains a character such as `#`: `?code=%23NC`. If
+nothing maps to the code, the result is an empty array.
+
+The code can also be in the path, as in `/v1/snomed/crossmap/999002271000000101/G35X`.
+That form cannot be used for a code that contains a slash, such as `8033/3` in
+ICD-O, and returns a 404 if nothing maps to the code.
 
 Try it live: [http://128.140.5.148:8080/v1/snomed/crossmap/999002271000000101/G35X](http://128.140.5.148:8080/v1/snomed/crossmap/999002271000000101/G35X)
 

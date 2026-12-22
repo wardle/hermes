@@ -46,7 +46,7 @@ Map from an external code back to SNOMED concepts:
 
 ```shell
 # ICD-10 G35.X → SNOMED concepts
-curl -s 'http://localhost:8080/v1/snomed/crossmap/999002271000000101/G35X' | jq '.[] | .referencedComponentId'
+curl -s 'http://localhost:8080/v1/snomed/crossmap/999002271000000101?code=G35X' | jq '.[] | .referencedComponentId'
 ```
 
 [Try it live](http://128.140.5.148:8080/v1/snomed/crossmap/999002271000000101/G35X)
