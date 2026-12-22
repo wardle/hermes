@@ -10,8 +10,7 @@
 [![cljdoc badge](https://cljdoc.org/badge/com.eldrix/hermes)](https://cljdoc.org/d/com.eldrix/hermes)
 
 Hermes is a SNOMED CT terminology server and command-line tool and library. It imports and indexes a distribution 
-in under 5 minutes, with fantastic performance characteristics and has no runtime dependencies beyond a filesystem. No Docker, 
-no Elasticsearch, no PostgreSQL.
+in under 5 minutes, with fantastic performance characteristics and has no runtime dependencies beyond a filesystem.
 
 It provides:
 
