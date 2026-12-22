@@ -175,8 +175,18 @@
                    #{[246454002 [:concept 1156670009]]})))
   (testing "concrete values are inherited"
     (is (contains? (:cf/ungrouped (nnf "1306891009")) [1142139005 [:numeric 2]])))
+  (testing "the root concept has no supertypes, so is its own focus concept"
+    (is (= {:cf/definition-status :subtype-of, :cf/focus-concepts #{138875005}}
+           (nnf "138875005"))))
   (testing "a concept without an OWL axiom is an error"
     (is (thrown? Exception (nnf "26178411000001108")))))
+
+(deftest ^:live reasoner-memory
+  (testing "ELK does not accumulate the concepts that it reclassifies for a query"
+    (classify-str *reasoner* "404684003 : { 363698007 = 123037004 }")
+    (is (empty? (owl/individual-type-nodes (:reasoner *reasoner*))))
+    (owl/subsumes? *reasoner* (scg/ctu->cf (scg/str->ctu "404684003 : { 363698007 = 91723000 }")) (scg/ctu->cf (scg/str->ctu "24700007")))
+    (is (empty? (owl/individual-type-nodes (:reasoner *reasoner*))))))
 
 (deftest ^:live classification-ecl
   (doseq [{:keys [description expression expected contains excludes]} ecl-cases]

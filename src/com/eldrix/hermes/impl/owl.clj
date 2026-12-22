@@ -18,12 +18,13 @@
             [com.eldrix.hermes.impl.store :as store]
             [com.eldrix.hermes.snomed :as snomed])
   (:import (java.io Closeable)
-           (java.util Set UUID)
+           (java.lang.reflect Field)
+           (java.util Map Set)
            (java.util.concurrent.locks ReentrantLock)
            (org.semanticweb.owlapi.apibinding OWLManager)
            (org.semanticweb.owlapi.functional.parser OWLFunctionalSyntaxOWLParser)
            (org.semanticweb.owlapi.io StringDocumentSource)
-           (org.semanticweb.owlapi.model AxiomType IRI OWLAxiom OWLClass OWLClassExpression
+           (org.semanticweb.owlapi.model AxiomType OWLAxiom OWLClass OWLClassExpression
                                          OWLDataFactory OWLLiteral OWLOntology
                                          OWLOntologyLoaderConfiguration
                                          OWLSubPropertyChainOfAxiom
@@ -405,8 +406,6 @@
       (into-array InferenceType [InferenceType/CLASS_HIERARCHY]))
     reasoner))
 
-(def ^:private temp-iri-prefix "http://snomed.info/temp/classify/")
-
 (defprotocol Reasoner
   "Protocol for OWL reasoning over SNOMED CT expressions."
   (-classify [this cf-expression]
@@ -433,34 +432,20 @@
     (when (re-matches #"\d+" id-str)
       (Long/parseLong id-str))))
 
-(defn- make-temp-axiom
-  "Build a temporary OWL axiom for a CF expression.
-  Returns {:temp-cls OWLClass, :axiom OWLAxiom}."
-  [^OWLDataFactory factory ^DefaultPrefixManager pm cf-expression]
-  (let [temp-iri (IRI/create (str temp-iri-prefix (UUID/randomUUID)))
-        temp-cls (.getOWLClass factory temp-iri)
-        rhs      (cf-value->owl-class-expression factory pm cf-expression)
-        axiom    (if (= :subtype-of (:cf/definition-status cf-expression))
-                   (.getOWLSubClassOfAxiom factory temp-cls rhs)
-                   (.getOWLEquivalentClassesAxiom factory
-                     ^OWLClassExpression temp-cls ^OWLClassExpression rhs))]
-    {:temp-cls temp-cls :axiom axiom}))
-
 (defn- primitive-class?
   "A concept is primitive if it has no EquivalentClasses axiom in the ontology."
   [^OWLOntology ontology ^OWLClass cls]
   (empty? (.getEquivalentClassesAxioms ontology cls)))
 
 (defn- proximal-primitive-supertypes
-  "Walk the inferred hierarchy upward from `cls`, skipping defined (fully-defined)
+  "Walk the inferred hierarchy upward from `super-classes`, skipping defined
   concepts and collecting only the most specific (proximal) primitive ancestors.
   A concept is primitive when it has no EquivalentClasses axiom in the ontology.
   After collecting all reachable primitive ancestors, non-proximal ones (those
   subsumed by another in the set) are removed."
-  [^OWLOntology ontology ^OWLReasoner reasoner ^OWLClass cls]
+  [^OWLOntology ontology ^OWLReasoner reasoner super-classes]
   (let [all-primitives
-        (loop [queue (into clojure.lang.PersistentQueue/EMPTY
-                           (.getFlattened (.getSuperClasses reasoner cls true)))
+        (loop [queue (into clojure.lang.PersistentQueue/EMPTY super-classes)
                result #{}]
           (if-let [^OWLClass super (peek queue)]
             (cond
@@ -485,51 +470,29 @@
                       all-primitives))))
 
 (defn- query-classification
-  "Query the reasoner for equivalent classes, direct super classes, and
-  proximal primitive supertypes of a temp class."
-  [^OWLOntology ontology ^OWLReasoner reasoner ^OWLClass temp-cls]
-  (let [equivalents (->> (.getEquivalentClasses reasoner temp-cls)
-                         (.getEntities)
-                         (remove (fn [^OWLClass c] (.isOWLNothing c)))
-                         (keep parse-iri->concept-id)
-                         set)
-        super-ids  (->> (.getSuperClasses reasoner temp-cls true)
-                        (.getFlattened)
-                        (remove (fn [^OWLClass c] (.isOWLThing c)))
-                        (keep parse-iri->concept-id)
-                        set)
-        primitives (->> (proximal-primitive-supertypes ontology reasoner temp-cls)
-                        (keep parse-iri->concept-id)
-                        set)]
-    {:equivalent-concepts equivalents
-     :direct-super-concepts super-ids
-     :proximal-primitive-supertypes primitives}))
+  "Query the reasoner for the equivalent classes, direct super classes and
+  proximal primitive supertypes of a CF expression. Classes equivalent to the
+  right-hand side of a :subtype-of expression are its direct super classes."
+  [^OWLOntology ontology ^OWLDataFactory factory ^DefaultPrefixManager pm ^OWLReasoner reasoner cf-expression]
+  (let [cls           (cf-value->owl-class-expression factory pm cf-expression)
+        equivalents   (remove (fn [^OWLClass c] (.isOWLNothing c)) (.getEntities (.getEquivalentClasses reasoner cls)))
+        subtype?      (= :subtype-of (:cf/definition-status cf-expression))
+        super-classes (if (and subtype? (seq equivalents))
+                        equivalents
+                        (.getFlattened (.getSuperClasses reasoner cls true)))]
+    {:equivalent-concepts           (if subtype? #{} (into #{} (keep parse-iri->concept-id) equivalents))
+     :direct-super-concepts         (into #{} (keep parse-iri->concept-id) super-classes)
+     :proximal-primitive-supertypes (into #{} (keep parse-iri->concept-id)
+                                          (proximal-primitive-supertypes ontology reasoner super-classes))}))
 
-(defn- with-temp-axioms
-  "Create temporary axioms from CF expressions, add them to the ontology, flush
-  the reasoner, call f with a vector of the temporary OWLClass instances, then
-  remove the axioms and flush again. Acquires the lock for thread safety."
-  [^OWLOntology ontology ^OWLDataFactory factory ^DefaultPrefixManager pm
-   ^OWLReasoner reasoner ^ReentrantLock lock cf-expressions f]
-  (let [temps  (mapv #(make-temp-axiom factory pm %) cf-expressions)
-        axioms (mapv :axiom temps)]
-    (.lock lock)
-    (try
-      (.addAxioms ontology ^java.util.Collection axioms)
-      (try
-        (.flush reasoner)
-        (f (mapv :temp-cls temps))
-        (finally
-          (try
-            (.removeAxioms ontology ^java.util.Collection axioms)
-            (catch Exception e
-              (log/error e "failed to remove temporary axioms")))
-          (try
-            (.flush reasoner)
-            (catch Exception e
-              (log/error e "failed to flush reasoner after cleanup")))))
-      (finally
-        (.unlock lock)))))
+(defn- entails-subsumption?
+  "Whether CF expression `a` subsumes `b`. A :subtype-of expression subsumes
+  nothing, as it does not say what is sufficient to be one."
+  [^OWLDataFactory factory ^DefaultPrefixManager pm ^OWLReasoner reasoner a b]
+  (and (not= :subtype-of (:cf/definition-status a))
+       (.isEntailed reasoner ^OWLAxiom (.getOWLSubClassOfAxiom factory
+                                         (cf-value->owl-class-expression factory pm b)
+                                         (cf-value->owl-class-expression factory pm a)))))
 
 (defn- check-focus-concepts
   "Throw if a focus concept is not in the ontology. The reasoner can infer
@@ -541,6 +504,25 @@
     (throw (ex-info (str "no OWL axiom for concept: " (str/join ", " missing))
                     {:error :not-supported :concept-ids missing}))))
 
+(defn- private-field
+  "The value of a private field of an object."
+  [o field-name]
+  (let [^Field f (->> (iterate #(.getSuperclass ^Class %) (class o))
+                      (take-while some?)
+                      (mapcat #(.getDeclaredFields ^Class %))
+                      (some #(when (= field-name (.getName ^Field %)) %)))]
+    (.setAccessible f true)
+    (.get f o)))
+
+(defn individual-type-nodes
+  "The map in which ELK 0.6.0 records the classes of individuals. ELK adds to it
+  whenever it reclassifies a concept, as it may for a query, and never removes
+  what it replaces. SNOMED CT has no individuals, so it can be cleared."
+  ^Map [^OWLReasoner reasoner]
+  (reduce private-field reasoner ["reasoner_" "instanceTaxonomyState" "taxonomy_" "wrapperMap_"]))
+
+;; Expressions are given to the reasoner as queries, and never added to the
+;; ontology, as ELK would then reclassify every concept that they subsume.
 (defrecord SimpleReasoner
   [^OWLOntology ontology
    ^OWLDataFactory factory
@@ -551,31 +533,35 @@
    property-chains]
   Reasoner
   (-classify [_ cf-expression]
-    (with-temp-axioms ontology factory prefix-manager reasoner lock [cf-expression]
-      (fn [[^OWLClass temp-cls]]
-        (query-classification ontology reasoner temp-cls))))
+    (.lock lock)
+    (try
+      (let [result (query-classification ontology factory prefix-manager reasoner cf-expression)]
+        (.clear (individual-type-nodes reasoner))
+        result)
+      (finally
+        (.unlock lock))))
   (-subsumes? [_ cf-a cf-b]
-    (with-temp-axioms ontology factory prefix-manager reasoner lock [cf-a cf-b]
-      (fn [[^OWLClass a-cls ^OWLClass b-cls]]
-        (let [a-subs-b (.containsEntity (.getSuperClasses reasoner b-cls false) a-cls)
-              b-subs-a (.containsEntity (.getSuperClasses reasoner a-cls false) b-cls)
-              equiv    (.contains (.getEquivalentClasses reasoner a-cls) b-cls)]
-          (cond
-            equiv    :equivalent
-            a-subs-b :subsumes
-            b-subs-a :subsumed-by
-            :else    :not-subsumed)))))
-  (-necessary-normal-form [_ cf-expression]
+    (.lock lock)
+    (try
+      (let [a-subs-b (entails-subsumption? factory prefix-manager reasoner cf-a cf-b)
+            b-subs-a (entails-subsumption? factory prefix-manager reasoner cf-b cf-a)]
+        (.clear (individual-type-nodes reasoner))
+        (cond
+          (and a-subs-b b-subs-a) :equivalent
+          a-subs-b                :subsumes
+          b-subs-a                :subsumed-by
+          :else                   :not-subsumed))
+      (finally
+        (.unlock lock))))
+  (-necessary-normal-form [this cf-expression]
     (check-focus-concepts ontology factory prefix-manager cf-expression)
-    (with-temp-axioms ontology factory prefix-manager reasoner lock [cf-expression]
-      (fn [[^OWLClass temp-cls]]
-        (let [{:keys [equivalent-concepts direct-super-concepts]} (query-classification ontology reasoner temp-cls)
-              inherited (map #(concept-attributes store %) (into equivalent-concepts direct-super-concepts))]
-          (compute-nnf (nnf-ops store property-chains)
-                       direct-super-concepts
-                       {:ungrouped (into #{} (mapcat :ungrouped) inherited)
-                        :groups    (into #{} (mapcat :groups) inherited)}
-                       cf-expression)))))
+    (let [{:keys [equivalent-concepts direct-super-concepts]} (-classify this cf-expression)
+          inherited (map #(concept-attributes store %) (into equivalent-concepts direct-super-concepts))]
+      (compute-nnf (nnf-ops store property-chains)
+                   (or (not-empty direct-super-concepts) equivalent-concepts) ;; the root has no supertypes
+                   {:ungrouped (into #{} (mapcat :ungrouped) inherited)
+                    :groups    (into #{} (mapcat :groups) inherited)}
+                   cf-expression)))
   (-close [_] (.dispose reasoner))
   Closeable
   (close [this] (-close this)))
