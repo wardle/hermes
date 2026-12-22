@@ -58,7 +58,7 @@
 (s/def ::inactive-concepts? boolean?)
 (s/def ::inactive-descriptions? boolean?)
 (s/def ::remove-duplicates? boolean?)
-(s/def ::properties (s/map-of int? int?))
+(s/def ::properties (s/map-of int? (s/or :id int? :ids (s/coll-of int?))))
 (s/def ::concept-refsets (s/coll-of :info.snomed.Concept/id))
 (s/def ::search-params (s/keys :req-un [(or ::s ::query)]
                                :opt-un [::max-hits ::fuzzy ::fallback-fuzzy

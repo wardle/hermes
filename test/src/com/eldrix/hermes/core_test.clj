@@ -119,6 +119,8 @@
     (is (s/valid? ret-spec results))
     (is (contains? (set (map :conceptId results)) 37340000) "Search for MND should find motor neurone disease"))
   (is (= 5 (count (hermes/search *svc* {:s "multiple sclerosis" :max-hits 5}))))
+  (is (seq (hermes/search *svc* {:s "multiple sclerosis" :properties {116680003 24700007}})))
+  (is (seq (hermes/search *svc* {:s "multiple sclerosis" :properties {116680003 [24700007 6118003]}})))
   (is (thrown? Exception (hermes/search *svc* {:s "huntington" :max-hits "abc"}))))
 
 (deftest ^:live test-search-concept-ids
