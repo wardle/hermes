@@ -66,7 +66,7 @@
   (for-concept concept_id
     (fn [id]
       (or (hermes/concept svc id)
-          (throw (ex-info (str "Concept not found: " id) {:concept_id id}))))))
+          (throw (ex-info (str "Concept not found: " id) {:error :not-found :concept_id id}))))))
 
 (defn- tool-extended-concept [svc {:keys [concept_id accept_language]}]
   (let [lang (hermes/match-locale svc accept_language true)]
@@ -74,7 +74,7 @@
       (fn [id]
         (if-let [concept (hermes/extended-concept svc id)]
           (assoc concept :preferredDescription (hermes/preferred-synonym* svc id lang))
-          (throw (ex-info (str "Concept not found: " id) {:concept_id id})))))))
+          (throw (ex-info (str "Concept not found: " id) {:error :not-found :concept_id id})))))))
 
 (defn- tool-properties [svc {:keys [concept_id expand]}]
   (for-concept concept_id
@@ -96,7 +96,7 @@
   (cond
     ecl        (hermes/transitive-synonyms svc ecl)
     concept_id (hermes/transitive-synonyms svc (->coll concept_id))
-    :else      (throw (ex-info "Provide either concept_id or ecl" {}))))
+    :else      (throw (ex-info "Provide either concept_id or ecl" {:error :invalid-value}))))
 
 (defn- tool-map-to [svc {:keys [concept_id refset_id]}]
   (for-concept concept_id
@@ -433,7 +433,7 @@
   [svc tool-name arguments]
   (if-let [{:keys [handler]} (tools-by-name tool-name)]
     (handler svc arguments)
-    (throw (ex-info (str "Unknown tool: " tool-name) {:tool tool-name}))))
+    (throw (ex-info (str "Unknown tool: " tool-name) {:error :not-found :tool tool-name}))))
 
 (def ^:private ecl-guide
   "# ECL Quick Reference — SNOMED CT Expression Constraint Language
@@ -715,7 +715,7 @@ Use 'server_info' to find specific reference set IDs.
   [uri]
   (if-let [{:keys [content]} (resources-by-uri uri)]
     content
-    (throw (ex-info (str "Resource not found: " uri) {:uri uri}))))
+    (throw (ex-info (str "Resource not found: " uri) {:error :not-found :uri uri}))))
 
 (def ^:private prompts*
   [{:name        "clinical_coding"
@@ -811,4 +811,4 @@ Use 'server_info' to find specific reference set IDs.
   (if-let [{:keys [description messages-fn]} (prompts-by-name prompt-name)]
     {:description description
      :messages    (messages-fn arguments)}
-    (throw (ex-info (str "Prompt not found: " prompt-name) {:prompt prompt-name}))))
+    (throw (ex-info (str "Prompt not found: " prompt-name) {:error :not-found :prompt prompt-name}))))
