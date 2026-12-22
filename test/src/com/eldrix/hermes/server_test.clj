@@ -90,6 +90,9 @@
         (is (contains? body "message"))))
     (testing "missing parameter b"
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007"))))))
+    (testing "mode"
+      (is (= 200 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700007&mode=structural")))))
+      (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700007&mode=nonsense"))))))
     (testing "non-existent concept returns 400"
       (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007&b=100000102"))
             body (charred/read-json (:body resp))]

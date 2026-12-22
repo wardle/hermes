@@ -370,16 +370,20 @@
        (let [params (get-in ctx [:request :params])
              a (get-param params :a)
              b (get-param params :b)
-             mode' (if (= "owl" (get-param params :mode)) :owl :structural)]
+             mode (get-param params :mode)]
          (cond
            (str/blank? a)
            (invalid-request ctx "missing parameter: a")
            (str/blank? b)
            (invalid-request ctx "missing parameter: b")
-           (and (= :owl mode') (not= :active (hermes/reasoning-status svc)))
+           (and (= "owl" mode) (not= :active (hermes/reasoning-status svc)))
            (assoc ctx :response {:status 422 :body {:error :not-supported :message "OWL reasoning unavailable"}})
+           (= "owl" mode)
+           (assoc ctx :result {:outcome (name (hermes/subsumes svc a b :mode :owl))})
+           (or (str/blank? mode) (= "structural" mode))
+           (assoc ctx :result {:outcome (name (hermes/subsumes svc a b :mode :structural))})
            :else
-           (assoc ctx :result {:outcome (name (hermes/subsumes svc a b :mode mode'))}))))}))
+           (invalid-request ctx (str "unsupported mode: " mode)))))}))
 
 (def classify-expression
   "OWL classification of a post-coordinated expression.
