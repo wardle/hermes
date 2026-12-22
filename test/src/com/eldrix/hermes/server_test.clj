@@ -9,6 +9,8 @@
   (:import (java.net ServerSocket URI URLEncoder)
            (java.net.http HttpClient HttpClient$Version HttpRequest HttpResponse$BodyHandlers)))
 
+(stest/instrument)
+
 (def ^:dynamic *svc* nil)
 (def ^:dynamic *connector* nil)
 (def ^:dynamic *url-for* nil)
@@ -18,7 +20,7 @@
     (binding [*svc* svc
               *connector* (server/create-connector svc {})
               *url-for* (route/url-for-routes (route/expand-routes (server/routes svc)))]
-      (stest/with-instrument-disabled (f))  ;; turn off instrumentation, as we will be using erroneous input
+      (f)
       (hermes/close *svc*))))
 
 (use-fixtures :once live-test-fixture)
