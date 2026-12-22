@@ -2,6 +2,11 @@
 
 This log documents significant changes for each release.
 
+## Not yet released
+
+* Add `/v1/snomed/crossmap/:refset-id?code=`, which accepts any code, including one that contains a slash, such as `8033/3` in ICD-O. It returns an empty array if nothing maps to the code
+* Fix `/v1/snomed/crossmap/:refset-id/:code` not finding codes that need URL encoding, such as `#NC`
+
 ## [1.4.1713] - 2026-12-22
 
 * Support ECL v2.3. Add refsetContainingAny (`^R`), exact strings in attribute refinements, and `active = *` in concept, description and member filters. Evaluate `> *` and `>! *` as every concept with a subtype, and top and bottom of set on a single concept (`!!> 24700007`). Accept the v2.2 `match:` and `wild:` search terms in refinements. Speed up `!!< *`.
