@@ -109,6 +109,10 @@
         (is (contains? (set (json/read-str (:body resp))) 24700007))))
     (testing "missing ecl parameter"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?conceptId=24700007"))))))
+    (testing "repeated ecl parameter"
+      (let [resp (response-for *connector* :get (str intersect-url "?ecl=<<24700007&ecl=<<24700007&conceptId=24700007"))]
+        (is (= 400 (:status resp)))
+        (is (= "invalid-value" (get (json/read-str (:body resp)) "error")))))
     (testing "missing conceptId parameter"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007"))))))
     (testing "invalid conceptId returns 400"

@@ -129,6 +129,21 @@
 
 (defn parse-flag [s] (case s ("1" "true") true false))
 
+(defn get-param
+  "Return the value of parameter `k` in `params`. Throws if it has more than
+  one value."
+  [params k]
+  (let [v (get params k)]
+    (if (coll? v)
+      (throw (ex-info (str "parameter given more than once: " (name k)) {:error :invalid-value}))
+      v)))
+
+(defn get-params
+  "Return the values of parameter `k` in `params` as a collection."
+  [params k]
+  (let [v (get params k)]
+    (cond (nil? v) [] (coll? v) v :else [v])))
+
 (def get-concept
   (intc/interceptor
     {:name ::get-concept
@@ -187,10 +202,11 @@
      :enter
      (fn [{::keys [svc] :as ctx}]
        (let [concept-id (Long/parseLong (get-in ctx [:request :path-params :concept-id]))
-             expand? (parse-flag (get-in ctx [:request :params :expand]))
-             fmt (property-formats (get-in ctx [:request :params :format]))
-             key-fmt (or (property-formats (get-in ctx [:request :params :key-format])) fmt)
-             value-fmt (or (property-formats (get-in ctx [:request :params :value-format])) fmt)
+             params (get-in ctx [:request :params])
+             expand? (parse-flag (get-param params :expand))
+             fmt (property-formats (get-param params :format))
+             key-fmt (or (property-formats (get-param params :key-format)) fmt)
+             value-fmt (or (property-formats (get-param params :value-format)) fmt)
              pretty (or key-fmt value-fmt)
              language-range (get-in ctx [:request :headers "accept-language"])
              result (hermes/properties svc concept-id {:expand expand?})]
@@ -241,22 +257,32 @@
          (assoc ctx :result {:subsumedBy (hermes/subsumed-by? svc concept-id subsumer-id)})))}))
 
 (defn parse-search-params
-  [{:keys [s maxHits isA refset constraint ecl fuzzy fallbackFuzzy inactiveConcepts inactiveDescriptions removeDuplicates fsn]}]
-  (cond-> {}
-    s (assoc :s s)
-    constraint (assoc :constraint constraint)
-    ecl (assoc :constraint ecl)
-    maxHits (assoc :max-hits (Long/parseLong maxHits))
-    (string? isA) (assoc :properties {snomed/IsA (Long/parseLong isA)})
-    (coll? isA) (assoc :properties {snomed/IsA (mapv #(Long/parseLong %) isA)})
-    (string? refset) (assoc :concept-refsets [(Long/parseLong refset)])
-    (coll? refset) (assoc :concept-refsets (mapv #(Long/parseLong %) refset))
-    fuzzy (assoc :fuzzy (if (parse-flag fuzzy) 2 0))
-    fallbackFuzzy (assoc :fallback-fuzzy (if (parse-flag fallbackFuzzy) 2 0))
-    inactiveConcepts (assoc :inactive-concepts? (parse-flag inactiveConcepts))
-    inactiveDescriptions (assoc :inactive-descriptions? (parse-flag inactiveDescriptions))
-    removeDuplicates (assoc :remove-duplicates? (parse-flag removeDuplicates))
-    fsn (assoc :show-fsn? (parse-flag fsn))))
+  [params]
+  (let [s (get-param params :s)
+        maxHits (get-param params :maxHits)
+        isA (get-params params :isA)
+        refset (get-params params :refset)
+        constraint (get-param params :constraint)
+        ecl (get-param params :ecl)
+        fuzzy (get-param params :fuzzy)
+        fallbackFuzzy (get-param params :fallbackFuzzy)
+        inactiveConcepts (get-param params :inactiveConcepts)
+        inactiveDescriptions (get-param params :inactiveDescriptions)
+        removeDuplicates (get-param params :removeDuplicates)
+        fsn (get-param params :fsn)]
+    (cond-> {}
+      s (assoc :s s)
+      constraint (assoc :constraint constraint)
+      ecl (assoc :constraint ecl)
+      maxHits (assoc :max-hits (Long/parseLong maxHits))
+      (seq isA) (assoc :properties {snomed/IsA (mapv #(Long/parseLong %) isA)})
+      (seq refset) (assoc :concept-refsets (mapv #(Long/parseLong %) refset))
+      fuzzy (assoc :fuzzy (if (parse-flag fuzzy) 2 0))
+      fallbackFuzzy (assoc :fallback-fuzzy (if (parse-flag fallbackFuzzy) 2 0))
+      inactiveConcepts (assoc :inactive-concepts? (parse-flag inactiveConcepts))
+      inactiveDescriptions (assoc :inactive-descriptions? (parse-flag inactiveDescriptions))
+      removeDuplicates (assoc :remove-duplicates? (parse-flag removeDuplicates))
+      fsn (assoc :show-fsn? (parse-flag fsn)))))
 
 (def get-search
   (intc/interceptor
@@ -276,11 +302,12 @@
     {:name ::get-expand
      :enter
      (fn [{::keys [svc] :as ctx}]
-       (let [ecl (get-in ctx [:request :params :ecl])
-             preferred? (parse-flag (get-in ctx [:request :params :preferred]))
-             dialect-id (some-> (get-in ctx [:request :params :dialectId]) parse-long vector)
-             include-historic? (or (parse-flag (get-in ctx [:request :params :includeHistoric]))
-                                   (parse-flag (get-in ctx [:request :params :include-historic])))] ; avoid breaking change - support legacy parameter
+       (let [params (get-in ctx [:request :params])
+             ecl (get-param params :ecl)
+             preferred? (parse-flag (get-param params :preferred))
+             dialect-id (some-> (get-param params :dialectId) parse-long vector)
+             include-historic? (or (parse-flag (get-param params :includeHistoric))
+                                   (parse-flag (get-param params :include-historic)))] ; avoid breaking change - support legacy parameter
          (cond
            (str/blank? ecl)
            (invalid-request ctx "missing parameter: ecl")
@@ -299,13 +326,10 @@
     {:name ::get-intersect
      :enter
      (fn [{::keys [svc] :as ctx}]
-       (let [ecl (get-in ctx [:request :params :ecl])
-             concept-id-param (get-in ctx [:request :params :conceptId])
-             concept-ids (cond
-                           (string? concept-id-param) [(Long/parseLong concept-id-param)]
-                           (coll? concept-id-param) (map Long/parseLong concept-id-param)
-                           :else nil)
-             include-historic? (parse-flag (get-in ctx [:request :params :includeHistoric]))]
+       (let [params (get-in ctx [:request :params])
+             ecl (get-param params :ecl)
+             concept-ids (map Long/parseLong (get-params params :conceptId))
+             include-historic? (parse-flag (get-param params :includeHistoric))]
          (cond
            (str/blank? ecl)
            (invalid-request ctx "missing parameter: ecl")
@@ -337,8 +361,10 @@
     {:name ::expression-subsumes
      :enter
      (fn [{::keys [svc] :as ctx}]
-       (let [{:keys [a b mode]} (get-in ctx [:request :params])
-             mode' (if (= "owl" mode) :owl :structural)]
+       (let [params (get-in ctx [:request :params])
+             a (get-param params :a)
+             b (get-param params :b)
+             mode' (if (= "owl" (get-param params :mode)) :owl :structural)]
          (cond
            (str/blank? a)
            (invalid-request ctx "missing parameter: a")
@@ -356,7 +382,7 @@
     {:name ::classify-expression
      :enter
      (fn [{::keys [svc] :as ctx}]
-       (let [expression (get-in ctx [:request :params :expression])]
+       (let [expression (get-param (get-in ctx [:request :params]) :expression)]
          (if (str/blank? expression)
            (invalid-request ctx "missing parameter: expression")
            (assoc ctx :result (hermes/classify-expression svc expression)))))}))
@@ -368,7 +394,7 @@
     {:name ::get-necessary-normal-form
      :enter
      (fn [{::keys [svc] :as ctx}]
-       (let [expression (get-in ctx [:request :params :expression])]
+       (let [expression (get-param (get-in ctx [:request :params]) :expression)]
          (if (str/blank? expression)
            (invalid-request ctx "missing parameter: expression")
            (assoc ctx :result (hermes/necessary-normal-form svc expression)))))}))
