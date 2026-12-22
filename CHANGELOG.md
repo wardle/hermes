@@ -2,7 +2,7 @@
 
 This log documents significant changes for each release.
 
-## Not yet released
+## [1.4.1713] - 2026-12-22
 
 * Support ECL v2.3. Add refsetContainingAny (`^R`), exact strings in attribute refinements, and `active = *` in concept, description and member filters. Evaluate `> *` and `>! *` as every concept with a subtype, and top and bottom of set on a single concept (`!!> 24700007`). Accept the v2.2 `match:` and `wild:` search terms in refinements. Speed up `!!< *`.
 * Fix ECL description filters, which were evaluated per description rather than per concept. Each `{{ }}` filter constraint may now be satisfied by a different description of a concept, as the specification requires. `AND` and `MINUS` act on concepts rather than descriptions. `expand-ecl*`, `expand-ecl` and `search` with a constraint no longer drop concepts whose matching description is not the preferred synonym, which affected the HTTP `/v1/snomed/expand` endpoint and the MCP `expand_ecl` tool. A description filter now matches only active descriptions unless it includes an active filter
