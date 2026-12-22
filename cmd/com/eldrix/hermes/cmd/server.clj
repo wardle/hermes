@@ -6,8 +6,8 @@
 ;
 ; SPDX-License-Identifier: EPL-2.0
 (ns com.eldrix.hermes.cmd.server
-  (:require [clojure.core.match :as match]
-            [clojure.data.json :as json]
+  (:require [charred.api :as charred]
+            [clojure.core.match :as match]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.logging.readable :as log]
@@ -20,7 +20,8 @@
             [io.pedestal.http.route :as route]
             [io.pedestal.http.secure-headers :as sec-headers]
             [io.pedestal.interceptor :as intc]
-            [io.pedestal.service.interceptors :as interceptors]))
+            [io.pedestal.service.interceptors :as interceptors])
+  (:import (charred JSONWriter)))
 
 (set! *warn-on-reflection* true)
 
@@ -38,6 +39,10 @@
   [ctx]
   (get-in ctx [:request :accept :field] "application/json"))
 
+(def ^JSONWriter json-writer
+  "Return a JSON writer for an output stream."
+  (charred/json-writer-fn {}))
+
 (defn transform-content
   "Return `body` as a response body of `content-type`. EDN and JSON are
   returned as functions that write to an output stream, so the serialised
@@ -51,8 +56,8 @@
                           (binding [*out* w] (pr body))
                           (.flush w)))
     "application/json" (fn [os]
-                         (let [w (io/writer os)]
-                           (json/write body w)
+                         (let [w (json-writer os)]
+                           (.writeObject w body)
                            (.flush w)))))
 
 (defn coerce-to
