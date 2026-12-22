@@ -62,7 +62,7 @@
     :expression  "774586009 |Amoxicillin| : 189999999103 |Has strength value| = #500"
     :parsed      {:definitionStatus :equivalent-to
                   :subExpression    {:focusConcepts [{:conceptId 774586009 :term "Amoxicillin"}]
-                                     :refinements   [[{:conceptId 189999999103 :term "Has strength value"} 500.0]]}}}
+                                     :refinements   [[{:conceptId 189999999103 :term "Has strength value"} 500]]}}}
 
    {:description "Numeric (decimal) concrete value"
     :expression  "91143003 |Albuterol| : 189999999103 |Has strength value| = #0.083"
@@ -118,7 +118,7 @@
                                                      #{[{:conceptId 127489000 :term "Has active ingredient"}
                                                         {:conceptId 372687004 :term "Amoxicillin"}]
                                                        [{:conceptId 189999999103 :term "Has strength value"}
-                                                        500.0]}]}}}
+                                                        500]}]}}}
 
    {:description "Multiple focus concepts with shared refinement"
     :expression  "119189000 |Ulna part| + 312845000 |Epiphysis of upper limb| : 272741003 |Laterality| = 7771000 |Left|"
@@ -188,7 +188,7 @@
                                                        [{:conceptId 179999999100 :term "Has basis of strength"}
                                                         {:conceptId 372687004 :term "Amoxicillin"}]
                                                        [{:conceptId 189999999103 :term "Has strength value"}
-                                                        500.0]
+                                                        500]
                                                        [{:conceptId 199999999101 :term "Has strength unit"}
                                                         {:conceptId 258684004 :term "mg"}]}]}}}
 
@@ -205,7 +205,7 @@
     :expression  "774586009 |Amoxicillin| : 189999999103 |Has strength value| = #-10"
     :parsed      {:definitionStatus :equivalent-to
                   :subExpression    {:focusConcepts [{:conceptId 774586009 :term "Amoxicillin"}]
-                                     :refinements   [[{:conceptId 189999999103 :term "Has strength value"} -10.0]]}}}
+                                     :refinements   [[{:conceptId 189999999103 :term "Has strength value"} -10]]}}}
 
    {:description "String value with escaped quote"
     :expression  "322236009 |Paracetamol 500mg tablet| : 209999999104 |Has trade name| = \"PAN\\\"ADOL\""
@@ -640,7 +640,7 @@
     :expression  "774586009 : 189999999103 = #500"
     :expected    {:cf/definition-status :equivalent-to
                   :cf/focus-concepts    #{774586009}
-                  :cf/ungrouped        #{[189999999103 [:numeric 500.0]]}}}
+                  :cf/ungrouped        #{[189999999103 [:numeric 500]]}}}
 
    {:description "Numeric decimal value tagged as :numeric"
     :expression  "91143003 : 189999999103 = #0.083"
@@ -676,6 +676,14 @@
         (is (s/valid? ret-spec result)
             (s/explain-str ret-spec result))))))
 
+(deftest render-numbers
+  (doseq [s ["=== 73211009:363698007=#500"
+             "=== 73211009:363698007=#500.0"
+             "=== 73211009:363698007=#0.0001"
+             "=== 73211009:363698007=#-0.083"
+             "=== 73211009:363698007=#12345678.5"]]
+    (is (= s (scg/ctu->str (scg/str->ctu s))))))
+
 (deftest cf-to-ctu-round-trip
   (testing "CF→CTU→CF round-trip preserves all value types"
     (doseq [{:keys [description expected]} ctu->cf-test-cases]
@@ -693,6 +701,12 @@
     :exp true
     :a {:cf/definition-status :subtype-of :cf/focus-concepts #{73211009}
         :cf/ungrouped #{[363698007 [:numeric 500.0]]}}
+    :b {:cf/definition-status :subtype-of :cf/focus-concepts #{73211009}
+        :cf/ungrouped #{[363698007 [:numeric 500.0]]}}}
+   {:description "equal integer and decimal — subsumes"
+    :exp true
+    :a {:cf/definition-status :subtype-of :cf/focus-concepts #{73211009}
+        :cf/ungrouped #{[363698007 [:numeric 500]]}}
     :b {:cf/definition-status :subtype-of :cf/focus-concepts #{73211009}
         :cf/ungrouped #{[363698007 [:numeric 500.0]]}}}
    {:description "different numeric values — no subsumption"

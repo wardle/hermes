@@ -57,7 +57,9 @@
    :escapedChar       (fn [_bs ch] (if (nil? ch) "\"" "\\"))
    :integerValue      (fn [& chs] (apply str chs))
    :decimalValue      (fn [& parts] (apply str parts))
-   :numericValue      (fn [& parts] (parse-double (apply str parts)))
+   :numericValue      (fn [& parts]
+                        (let [s (apply str parts)]
+                          (or (parse-long s) (parse-double s))))
    :true              (constantly true)
    :false             (constantly false)
    :booleanValue      identity
@@ -293,13 +295,22 @@
 
 (declare render-subexpression)
 
+(defn number->str
+  "Render a number without an exponent or redundant trailing zeros. A decimal
+  keeps its decimal point, so that 500.0 is \"500.0\"."
+  [n]
+  (if (integer? n)
+    (str n)
+    (let [s (.toPlainString (.stripTrailingZeros (bigdec n)))]
+      (if (str/includes? s ".") s (str s ".0")))))
+
 (defn- render-value
   [config value]
   (cond
     (and (map? value) (get value :conceptId)) (render-concept config value)
     (and (map? value) (get value :focusConcepts)) (str "(" (render-subexpression config value) ")")
     (map? value) (throw (ex-info (str "** unknown value:'" value "' **") {:error :unknown-value :value value}))
-    (number? value) (str "#" value)
+    (number? value) (str "#" (number->str value))
     (boolean? value) (str/upper-case (str value))
     (string? value) (str "\"" (str/replace (str/replace value "\\" "\\\\") "\"" "\\\"") "\"")
     :else (throw (ex-info (str "** unknown value:'" value "' **") {:error :unknown-value :value value}))))
@@ -450,12 +461,13 @@
 (defn- attribute-subsumes?
   "True if attribute a1 subsumes a2: a2's type is-a a1's type and a2's value
   is subsumed by a1's value. Concept values use is-a subsumption; concrete
-  values (numeric, string, boolean) require exact match."
+  values (numeric, string, boolean) must be equal, and #1 is equal to #1.0."
   [store [tid1 [tag1 vid1]] [tid2 [tag2 vid2]]]
   (and (or (= tid2 tid1) (store/is-a? store tid2 tid1))
        (cond
          (and (= :concept tag1) (= :concept tag2))
          (or (= vid2 vid1) (store/is-a? store vid2 vid1))
+         (and (= :numeric tag1) (= :numeric tag2)) (== vid1 vid2)
          (= tag1 tag2) (= vid1 vid2)
          :else false)))
 

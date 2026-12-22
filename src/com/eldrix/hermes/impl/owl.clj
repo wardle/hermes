@@ -24,7 +24,7 @@
            (org.semanticweb.owlapi.functional.parser OWLFunctionalSyntaxOWLParser)
            (org.semanticweb.owlapi.io StringDocumentSource)
            (org.semanticweb.owlapi.model AxiomType IRI OWLAxiom OWLClass OWLClassExpression
-                                         OWLDataFactory OWLOntology
+                                         OWLDataFactory OWLLiteral OWLOntology
                                          OWLOntologyLoaderConfiguration
                                          OWLSubPropertyChainOfAxiom
                                          OWLTransitiveObjectPropertyAxiom)
@@ -49,6 +49,14 @@
 
 (declare cf-value->owl-class-expression)
 
+(defn- number->owl-literal
+  "Convert a number to an OWL literal. ELK compares the text of numeric
+  literals, so 2.0 must be written as \"2\" to match a definition. It treats an
+  integer and a decimal with the same text as equal."
+  [^OWLDataFactory factory n]
+  (let [s (str/replace (scg/number->str n) #"\.0$" "")]
+    (.getOWLLiteral factory ^String s (if (str/includes? s ".") OWL2Datatype/XSD_DECIMAL OWL2Datatype/XSD_INTEGER))))
+
 (defn- cf-attribute->owl-expression
   "Convert a CF attribute [type-id [tag value]] to an OWL expression.
   Concept values become ObjectSomeValuesFrom, concrete values become DataHasValue."
@@ -66,9 +74,7 @@
 
       :numeric
       (.getOWLDataHasValue factory (data-prop)
-        (if (integer? value)
-          (.getOWLLiteral factory (str value) OWL2Datatype/XSD_INTEGER)
-          (.getOWLLiteral factory (str value) OWL2Datatype/XSD_DECIMAL)))
+        ^OWLLiteral (number->owl-literal factory value))
 
       :string
       (.getOWLDataHasValue factory (data-prop)
@@ -606,7 +612,7 @@
   (case tag
     :concept    (str "<< " value)
     :expression (str "(" (cf->ecl* value) ")")
-    :numeric    (str "#" value)
+    :numeric    (str "#" (scg/number->str value))
     :string     (str "\"" (-> value
                                (str/replace "\\" "\\\\")
                                (str/replace "\"" "\\\"")) "\"")

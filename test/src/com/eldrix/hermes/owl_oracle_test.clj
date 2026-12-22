@@ -60,7 +60,8 @@
     79654002                                                ;; Edema
     32693004                                                ;; Demyelination
     55641003                                                ;; Infarct
-    64572001})                                              ;; Disease
+    64572001                                                ;; Disease
+    1306891009})                                            ;; Abacavir 600 mg and lamivudine 300 mg oral tablet
 
 (defn- make-item-filter
   "Build an item filter that includes all ancestors of the test concepts."
@@ -121,6 +122,13 @@
   (testing "fully-defined concept is equivalent to itself"
     (let [result (classify-str *reasoner* "80146002")]
       (is (= #{80146002} (:equivalent-concepts result)))))
+
+  (testing "a definition with whole numbers is equivalent to its concept"
+    (is (= #{1306891009}
+           (:equivalent-concepts
+             (classify-str *reasoner* "763158003 : 411116001 = 421026006, 763032000 = 732936001, 1142139005 = #2,
+               { 732943007 = 387005008, 732945000 = 258684004, 732947008 = 732936001, 762949000 = 1306846000, 1142135004 = #600, 1142136003 = #1 },
+               { 732943007 = 386897000, 732945000 = 258684004, 732947008 = 732936001, 762949000 = 386897000, 1142135004 = #300, 1142136003 = #1 }")))))
 
   (testing "direct supers match stated IS-A parents from store"
     (let [result (classify-str *reasoner* "80146002")

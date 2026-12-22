@@ -132,6 +132,23 @@
 
 ;;;; ── ECL generation ──
 
+;; The reasoner compares the text of numeric literals, and a release has neither
+;; trailing zeros nor exponents.
+(deftest numeric-literals
+  (let [factory (OWLManager/getOWLDataFactory)
+        pm      (doto (DefaultPrefixManager.) (.setDefaultPrefix "http://snomed.info/id/"))]
+    (doseq [[n expected] [[2 "\"2\"^^xsd:integer"]
+                          [2.0 "\"2\"^^xsd:integer"]
+                          [0.5 "\"0.5\"^^xsd:decimal"]
+                          [0.50M "\"0.5\"^^xsd:decimal"]
+                          [0.0001 "\"0.0001\"^^xsd:decimal"]]]
+      (is (= (str "EquivalentClasses(:8801005 ObjectIntersectionOf(:73211009 DataHasValue(:3264479001 " expected ")))")
+             (owl/axiom->owl-string
+               (owl/cf->axiom factory pm 8801005
+                              {:cf/definition-status :equivalent-to
+                               :cf/focus-concepts    #{73211009}
+                               :cf/ungrouped         #{[3264479001 [:numeric n]]}})))))))
+
 (deftest cf->ecl*-simple-concept
   (testing "single focus concept, no attributes"
     (is (= "<< 404684003"
@@ -160,7 +177,12 @@
     (is (= "<< 763158003 : 3264479001 = #1"
            (owl/cf->ecl* {:cf/definition-status :equivalent-to
                            :cf/focus-concepts    #{763158003}
-                           :cf/ungrouped         #{[3264479001 [:numeric 1]]}})))))
+                           :cf/ungrouped         #{[3264479001 [:numeric 1]]}}))))
+  (testing "small concrete numeric value"
+    (is (= "<< 763158003 : 3264479001 = #0.0001"
+           (owl/cf->ecl* {:cf/definition-status :equivalent-to
+                          :cf/focus-concepts    #{763158003}
+                          :cf/ungrouped         #{[3264479001 [:numeric 0.0001]]}})))))
 
 ;;;; ── compute-nnf (pure — no store or reasoner needed) ──
 
