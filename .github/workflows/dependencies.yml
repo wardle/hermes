@@ -1,0 +1,35 @@
+name: Submit dependencies
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deps.edn"
+      - ".github/submit_dependencies.clj"
+      - ".github/workflows/dependencies.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: submit-dependencies
+
+jobs:
+  submit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          cli: 1.12.6.1673
+          bb: 1.12.217
+      - run: bb .github/submit_dependencies.clj --submit
+        env:
+          GH_TOKEN: ${{ github.token }}
