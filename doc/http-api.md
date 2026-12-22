@@ -447,7 +447,7 @@ curl -s 'http://localhost:8080/v1/snomed/subsumes?a=73211009&b=73211009:36369800
 |---|---|---|
 | `a` | Yes | SCG expression or concept ID |
 | `b` | Yes | SCG expression or concept ID |
-| `mode` | No | `structural` (default) or `owl` (requires `--owl` at startup) |
+| `mode` | No | `structural` (default) or `owl` (requires `--owl` at startup). Any other value is a 400 |
 
 Returns `{"outcome": "equivalent"}`, `{"outcome": "subsumes"}`, 
 `{"outcome": "subsumed-by"}`, or `{"outcome": "not-subsumed"}`.
