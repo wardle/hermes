@@ -651,7 +651,7 @@
   [svc]
   (if @(:reasoner svc)
     (do (log/info "OWL reasoner activated successfully") svc)
-    (throw (ex-info "OWL reasoning unavailable: check OWL libraries are on classpath and OWL data has been imported (use --owl during import)" {}))))
+    (throw (ex-info "OWL reasoning unavailable: check OWL libraries are on classpath and OWL data has been imported (use --owl during import)" {:error :not-supported}))))
 
 (s/fdef reasoning-status
   :args (s/cat :svc ::svc)
@@ -717,19 +717,19 @@
       (= :structural mode)
       (let [ctu-a (->ctu a), ctu-b (->ctu b)]
         (when (or (not (scg/valid? st ctu-a)) (not (scg/valid? st ctu-b)))
-          (throw (ex-info "Invalid expression" {:a a :b b})))
+          (throw (ex-info "Invalid expression" {:error :invalid-expression :a a :b b})))
         (subsumes-ctu st ctu-a ctu-b))
 
       (= :owl mode)
       (if-let [r @reasoner]
         (let [ctu-a (->ctu a), ctu-b (->ctu b)]
           (when (or (not (scg/valid? st ctu-a)) (not (scg/valid? st ctu-b)))
-            (throw (ex-info "Invalid expression" {:a a :b b})))
+            (throw (ex-info "Invalid expression" {:error :invalid-expression :a a :b b})))
           (reasoner/subsumes? r (scg/ctu->cf ctu-a) (scg/ctu->cf ctu-b)))
-        (throw (ex-info "OWL reasoning unavailable" {:mode mode})))
+        (throw (ex-info "OWL reasoning unavailable" {:error :not-supported :mode mode})))
 
       :else
-      (throw (ex-info "invalid subsumption mode:" {:mode mode})))))
+      (throw (ex-info "invalid subsumption mode:" {:error :invalid-value :mode mode})))))
 
 (s/fdef classify-expression
   :args (s/cat :svc ::svc :expression ::expression))
@@ -745,9 +745,9 @@
     (if-let [r @(.-reasoner svc)]
       (let [ctu (->ctu expression)]
         (when-not (scg/valid? st ctu)
-          (throw (ex-info "Invalid expression" {:expression expression})))
+          (throw (ex-info "Invalid expression" {:error :invalid-expression :expression expression})))
         (reasoner/classify r (scg/ctu->cf ctu)))
-      (throw (ex-info "OWL reasoning unavailable" {})))))
+      (throw (ex-info "OWL reasoning unavailable" {:error :not-supported})))))
 
 (s/fdef necessary-normal-form
   :args (s/cat :svc ::svc :expression ::expression)
@@ -764,9 +764,9 @@
     (if-let [r @(.-reasoner svc)]
       (let [ctu (->ctu expression)]
         (when-not (scg/valid? st ctu)
-          (throw (ex-info "Invalid expression" {:expression expression})))
+          (throw (ex-info "Invalid expression" {:error :invalid-expression :expression expression})))
         (reasoner/necessary-normal-form r (scg/ctu->cf ctu)))
-      (throw (ex-info "OWL reasoning unavailable" {})))))
+      (throw (ex-info "OWL reasoning unavailable" {:error :not-supported})))))
 
 (defn ^:private make-search-params
   [^Svc svc {:keys [s query constraint accept-language language-refset-ids] :as params}]
@@ -1008,7 +1008,7 @@
   [^Svc svc params]
   (let [[op v] (s/conform ::transitive-synonym-params params)]
     (if-not op
-      (throw (ex-info "invalid parameters:" (s/explain-data ::transitive-synonym-params params)))
+      (throw (ex-info "invalid parameters:" (assoc (s/explain-data ::transitive-synonym-params params) :error :invalid-value)))
       (let [concept-ids (case op
                           :by-search (map :conceptId (search svc v))
                           :by-ecl (ecl->concept-ids svc v)
@@ -1334,7 +1334,7 @@
    (render-expression* svc expression {}))
   ([^Svc svc expression {:keys [terms language-refset-ids] :as opts}]
    (if (and (#{:update :add} terms) (not language-refset-ids))
-     (throw (ex-info "language-refset-ids required for :update and :add" {:opts opts}))
+     (throw (ex-info "language-refset-ids required for :update and :add" {:error :invalid-value :opts opts}))
      (scg/ctu->str (.-store svc) (->ctu expression) opts))))
 
 (s/fdef render-expression
@@ -1517,8 +1517,9 @@
        (if-let [manifest (edn/read-string (slurp manifest-file))]
          (if (= (:version manifest) (:version expected-manifest))
            manifest
-           (throw (Exception. (str "error: incompatible database version. expected:'" (:version expected-manifest) "' got:'" (:version manifest) "'"))))
-         (throw (Exception. (str "error: unable to read manifest from " root))))
+           (throw (ex-info (str "error: incompatible database version. expected:'" (:version expected-manifest) "' got:'" (:version manifest) "'")
+                           {:error :not-supported :expected (:version expected-manifest) :got (:version manifest)})))
+         (throw (ex-info (str "error: unable to read manifest from " root) {:error :invalid-value :path root})))
        create?
        (let [manifest (assoc expected-manifest
                              :created (.format DateTimeFormatter/ISO_DATE_TIME (LocalDateTime/now)))]
@@ -1526,7 +1527,7 @@
          (spit manifest-file (pr-str manifest))
          manifest)
        :else
-       (throw (ex-info (str root ": no database found and operating read-only") {:path root}))))))
+       (throw (ex-info (str root ": no database found and operating read-only") {:error :not-found :path root}))))))
 
 (defn open
   "Open a (read-only) SNOMED service from `root`, which should be anything
