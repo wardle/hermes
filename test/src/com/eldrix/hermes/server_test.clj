@@ -1,5 +1,5 @@
 (ns com.eldrix.hermes.server-test
-  (:require [clojure.data.json :as json]
+  (:require [charred.api :as charred]
             [clojure.spec.test.alpha :as stest]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [com.eldrix.hermes.cmd.server :as server]
@@ -33,7 +33,7 @@
   (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "123"})))))
   (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "abc"})))))
   (let [resp (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "99999999999999999999"}))
-        body (json/read-str (:body resp))]
+        body (charred/read-json (:body resp))]
     (is (= 400 (:status resp)))
     (is (= "invalid-value" (get body "error")))
     (is (contains? body "message"))))
@@ -51,8 +51,8 @@
                             :headers {"accept-language" "en-US"})]
     (is (= 200 (:status en-GB)))
     (is (= 200 (:status en-US)))
-    (is (= "Appendicectomy" (get (json/read-str (:body en-GB)) "term")))
-    (is (= "Appendectomy" (get (json/read-str (:body en-US)) "term")))))
+    (is (= "Appendicectomy" (get (charred/read-json (:body en-GB)) "term")))
+    (is (= "Appendectomy" (get (charred/read-json (:body en-US)) "term")))))
 
 (deftest ^:live get-extended-concept
   (is (= 200 (:status (response-for *connector* :get (*url-for* ::server/get-extended-concept :path-params {:concept-id "24700007"})))))
@@ -67,14 +67,14 @@
     (testing "valid subsumption — parent subsumes child"
       (let [resp (response-for *connector* :get (str subsumes-url "?a=6118003&b=24700007"))]
         (is (= 200 (:status resp)))
-        (is (= "subsumes" (get (json/read-str (:body resp)) "outcome")))))
+        (is (= "subsumes" (get (charred/read-json (:body resp)) "outcome")))))
     (testing "valid subsumption — concept subsumes itself"
       (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700007"))]
         (is (= 200 (:status resp)))
-        (is (= "equivalent" (get (json/read-str (:body resp)) "outcome")))))
+        (is (= "equivalent" (get (charred/read-json (:body resp)) "outcome")))))
     (testing "missing parameter a"
       (let [resp (response-for *connector* :get (str subsumes-url "?b=24700007"))
-            body (json/read-str (:body resp))]
+            body (charred/read-json (:body resp))]
         (is (= 400 (:status resp)))
         (is (= "invalid-value" (get body "error")))
         (is (contains? body "message"))))
@@ -82,13 +82,13 @@
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007"))))))
     (testing "non-existent concept returns 400"
       (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007&b=100000102"))
-            body (json/read-str (:body resp))]
+            body (charred/read-json (:body resp))]
         (is (= 400 (:status resp)))
         (is (= "invalid-expression" (get body "error")))
         (is (contains? body "message"))))
     (testing "syntax error returns 400"
       (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007%20%3A&b=24700007"))
-            body (json/read-str (:body resp))]
+            body (charred/read-json (:body resp))]
         (is (= 400 (:status resp)))
         (is (= #{"error" "message" "line" "column" "text"} (set (keys body))))
         (is (= "syntax-error" (get body "error")))))
@@ -100,21 +100,21 @@
     (testing "concept in ECL result set"
       (let [resp (response-for *connector* :get (str intersect-url "?ecl=<<24700007&conceptId=24700007"))]
         (is (= 200 (:status resp)))
-        (is (contains? (set (json/read-str (:body resp))) 24700007))))
+        (is (contains? (set (charred/read-json (:body resp))) 24700007))))
     (testing "concept not in ECL result set"
       (let [resp (response-for *connector* :get (str intersect-url "?ecl=<24700007&conceptId=24700007"))]
         (is (= 200 (:status resp)))
-        (is (empty? (json/read-str (:body resp))))))
+        (is (empty? (charred/read-json (:body resp))))))
     (testing "multiple concept IDs"
       (let [resp (response-for *connector* :get (str intersect-url "?ecl=<<24700007&conceptId=24700007&conceptId=6118003"))]
         (is (= 200 (:status resp)))
-        (is (contains? (set (json/read-str (:body resp))) 24700007))))
+        (is (contains? (set (charred/read-json (:body resp))) 24700007))))
     (testing "missing ecl parameter"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?conceptId=24700007"))))))
     (testing "repeated ecl parameter"
       (let [resp (response-for *connector* :get (str intersect-url "?ecl=<<24700007&ecl=<<24700007&conceptId=24700007"))]
         (is (= 400 (:status resp)))
-        (is (= "invalid-value" (get (json/read-str (:body resp)) "error")))))
+        (is (= "invalid-value" (get (charred/read-json (:body resp)) "error")))))
     (testing "missing conceptId parameter"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007"))))))
     (testing "invalid conceptId returns 400"
@@ -125,7 +125,7 @@
                           ["LOINC#54486-6" "not-supported"]
                           ["< 404684003 : 100000102 = *" "invalid-value"]]]
         (let [resp (response-for *connector* :get (str intersect-url "?conceptId=24700007&ecl=" (URLEncoder/encode ecl "UTF-8")))
-              body (json/read-str (:body resp))]
+              body (charred/read-json (:body resp))]
           (is (= 400 (:status resp)) ecl)
           (is (= kind (get body "error")) ecl)
           (is (contains? body "message") ecl)

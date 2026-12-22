@@ -1,5 +1,5 @@
 (ns com.eldrix.hermes.mcp-live-test
-  (:require [clojure.data.json :as json]
+  (:require [charred.api :as charred]
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
             [com.eldrix.hermes.cmd.mcp :as mcp]
@@ -27,7 +27,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "concept" "arguments" {"concept_id" 24700007}}})
         content (get-in resp ["result" "content"])
-        text    (json/read-str (get (first content) "text"))]
+        text    (charred/read-json (get (first content) "text"))]
     (is (= 24700007 (get text "id")))
     (is (contains? text "active"))
     (is (not (contains? text "descriptions")))))
@@ -37,7 +37,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "extended_concept" "arguments" {"concept_id" 24700007}}})
         content (get-in resp ["result" "content"])
-        text    (json/read-str (get (first content) "text"))]
+        text    (charred/read-json (get (first content) "text"))]
     (is (= 24700007 (get-in text ["concept" "id"])))
     (is (contains? text "descriptions"))))
 
@@ -46,7 +46,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "extended_concept" "arguments" {"concept_id" [24700007 73211009]}}})
         content (get-in resp ["result" "content"])
-        result  (json/read-str (get (first content) "text"))]
+        result  (charred/read-json (get (first content) "text"))]
     (is (= 2 (count result)))))
 
 (deftest ^:live test-tool-fully-specified-name
@@ -59,14 +59,14 @@
                                                "arguments" {"concept_id" 24700007
                                                             "accept_language" locale}}})
           content (get-in resp ["result" "content"])
-          text    (json/read-str (get (first content) "text"))]
+          text    (charred/read-json (get (first content) "text"))]
       (is (= expected-term (get text "term")))))
   (let [resp (mcp/dispatch *svc* {"jsonrpc" "2.0" "id" 13
                                   "method"  "tools/call"
                                   "params"  {"name" "fully_specified_name"
                                              "arguments" {"concept_id" 24700007}}})
         content (get-in resp ["result" "content"])
-        text    (json/read-str (get (first content) "text"))]
+        text    (charred/read-json (get (first content) "text"))]
     (is (= (:term (hermes/fully-specified-name *svc* 24700007))
            (get text "term")))))
 
@@ -75,7 +75,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "fully_specified_name" "arguments" {"concept_id" [24700007 73211009]}}})
         content (get-in resp ["result" "content"])
-        result  (json/read-str (get (first content) "text"))]
+        result  (charred/read-json (get (first content) "text"))]
     (is (= 2 (count result)))))
 
 (deftest ^:live test-tool-refinements
@@ -83,7 +83,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "refinements"
                                              "arguments" {"concept_id" 441806004}}})
-        text (json/read-str (get (first (get-in resp ["result" "content"])) "text"))]
+        text (charred/read-json (get (first (get-in resp ["result" "content"])) "text"))]
     (is (seq text))
     (is (some #(= 363698007 (get % "conceptId")) text) "Finding site should be permitted")))
 
@@ -92,13 +92,13 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "validate_expression"
                                              "arguments" {"expression" "73211009 : { 363698007 = 39057004 }"}}})
-        text (json/read-str (get (first (get-in resp ["result" "content"])) "text"))]
+        text (charred/read-json (get (first (get-in resp ["result" "content"])) "text"))]
     (is (true? (get text "valid"))))
   (let [resp (mcp/dispatch *svc* {"jsonrpc" "2.0" "id" 21
                                   "method"  "tools/call"
                                   "params"  {"name" "validate_expression"
                                              "arguments" {"expression" "80146002 : { 363698007 = 181255000 }"}}})
-        text (json/read-str (get (first (get-in resp ["result" "content"])) "text"))]
+        text (charred/read-json (get (first (get-in resp ["result" "content"])) "text"))]
     (is (false? (get text "valid")))
     (is (seq (get text "errors")))))
 
@@ -117,7 +117,7 @@
                                   "method"  "tools/call"
                                   "params"  {"name" "expression_subsumes"
                                              "arguments" {"a" "6118003" "b" "24700007"}}})
-        text (json/read-str (get (first (get-in resp ["result" "content"])) "text"))]
+        text (charred/read-json (get (first (get-in resp ["result" "content"])) "text"))]
     (is (= "subsumes" (get text "outcome")))))
 
 (deftest ^:live test-tool-unknown
