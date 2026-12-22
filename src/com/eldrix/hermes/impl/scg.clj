@@ -134,7 +134,8 @@
   (let [p (cg-parser s)]
     (if (insta/failure? p)
       (let [fail (insta/get-failure p)]
-        (throw (ex-info (str "invalid SNOMED CT compositional grammar expression at line " (:line p) ", column " (:column p) ": '" (:text p) "'.") fail)))
+        (throw (ex-info (str "invalid SNOMED CT compositional grammar expression at line " (:line p) ", column " (:column p) ": '" (:text p) "'.")
+                        (assoc (into {} fail) :error :syntax-error))))
       (insta/transform scg-transform p))))
 
 ;;
@@ -297,11 +298,11 @@
   (cond
     (and (map? value) (get value :conceptId)) (render-concept config value)
     (and (map? value) (get value :focusConcepts)) (str "(" (render-subexpression config value) ")")
-    (map? value) (throw (ex-info (str "** unknown value:'" value "' **") {:error "Unknown value" :value value}))
+    (map? value) (throw (ex-info (str "** unknown value:'" value "' **") {:error :unknown-value :value value}))
     (number? value) (str "#" value)
     (boolean? value) (str/upper-case (str value))
     (string? value) (str "\"" (str/replace (str/replace value "\\" "\\\\") "\"" "\\\"") "\"")
-    :else (throw (ex-info (str "** unknown value:'" value "' **") {:error "Unknown value" :value value}))))
+    :else (throw (ex-info (str "** unknown value:'" value "' **") {:error :unknown-value :value value}))))
 
 (defn- render-attribute
   [config [k v]]
@@ -481,7 +482,7 @@
      (number? attr-value) [:numeric attr-value]
      (string? attr-value) [:string attr-value]
      (boolean? attr-value) [:boolean attr-value]
-     :else (throw (ex-info "Unsupported CTU attribute value" {:value attr-value})))])
+     :else (throw (ex-info "Unsupported CTU attribute value" {:error :unknown-value :value attr-value})))])
 
 (s/fdef ctu->cf
   :args (s/cat :expression :ctu/expression)
@@ -685,7 +686,7 @@
   Throws if any referenced concepts are not found in the store."
   [store expression]
   (when-not (valid? store expression)
-    (throw (ex-info "Expression contains invalid concept references" {:expression expression})))
+    (throw (ex-info "Expression contains invalid concept references" {:error :invalid-expression :expression expression})))
   (let [{:keys [focusConcepts refinements]} (:subExpression expression)
         user-ungrouped (->> (filterv vector? (or refinements []))
                             (map ctu-attr->cf-attr)
@@ -720,7 +721,7 @@
     :concept {:conceptId v}
     :expression (:subExpression (cf->ctu v))
     (:numeric :string :boolean) v
-    (throw (ex-info "Unknown CF attribute value tag" {:tag tag :value v}))))
+    (throw (ex-info "Unknown CF attribute value tag" {:error :unknown-value :tag tag :value v}))))
 
 (s/fdef cf->ctu
   :args (s/cat :normal-form :cf/expression))
