@@ -756,9 +756,10 @@
 (defn necessary-normal-form
   "Compute the Necessary Normal Form of an expression using OWL reasoning.
   Accepts a concept identifier, SCG string, or parsed CTU expression.
-  Returns a CF expression with proximal primitive supertypes as focus
-  concepts plus all necessary relationships.
-  Throws if reasoning is unavailable."
+  Returns a CF expression with proximal supertypes as focus concepts plus all
+  necessary relationships, as in the inferred relationships of a release. Use
+  [[subsumes]] rather than normal forms to test subsumption.
+  Throws if reasoning is unavailable, or if a focus concept has no OWL axiom."
   [^Svc svc expression]
   (let [st (.-store svc)]
     (if-let [r @(.-reasoner svc)]

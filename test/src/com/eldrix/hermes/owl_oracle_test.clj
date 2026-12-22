@@ -61,6 +61,9 @@
     32693004                                                ;; Demyelination
     55641003                                                ;; Infarct
     64572001                                                ;; Disease
+    364320009                                               ;; Pregnancy observable
+    363714003                                               ;; Interprets
+    118185001                                               ;; Finding related to pregnancy
     1306891009})                                            ;; Abacavir 600 mg and lamivudine 300 mg oral tablet
 
 (defn- make-item-filter
@@ -111,8 +114,7 @@
     :expected    "<< 80146002"}
    {:description "post-coordinated expression uses NNF"
     :expression  "80146002 : 272741003 = 7771000"
-    :contains    ["272741003 = << 7771000"]
-    :excludes    ["80146002"]}])
+    :contains    ["<< 80146002 : " "<< 272741003 = << 7771000"]}])
 
 (defn- classify-str
   ([reasoner s] (owl/classify reasoner (scg/ctu->cf (scg/str->ctu s))))
@@ -156,37 +158,25 @@
             cf-b (scg/ctu->cf (scg/str->ctu b))]
         (is (= expected (owl/subsumes? *reasoner* cf-a cf-b)))))))
 
+(defn- nnf
+  [s]
+  (owl/necessary-normal-form *reasoner* (scg/ctu->cf (scg/str->ctu s))))
+
 (deftest ^:live classification-nnf
-  (testing "appendectomy NNF is primitive with PPS as focus concepts"
-    (let [cf (scg/ctu->cf (scg/str->ctu "80146002"))
-          nnf (owl/necessary-normal-form *reasoner* cf)
-          result (owl/classify *reasoner* cf)]
-      (is (= :subtype-of (:cf/definition-status nnf)))
-      (is (= (:cf/focus-concepts nnf) (:proximal-primitive-supertypes result))
-          "NNF focus concepts should be the proximal primitive supertypes")
-      (is (every? (store/all-parents *store* 80146002) (:cf/focus-concepts nnf))
-          "NNF focus concepts should be ancestors of the original concept")
-      (is (some (fn [group]
-                  (some (fn [[type-id _]] (= type-id 260686004)) group))
-                (:cf/groups nnf))
-          "NNF should contain method (260686004) in a group")))
-
-  (testing "appendectomy+laterality NNF preserves user refinement"
-    (let [cf (scg/ctu->cf (scg/str->ctu "80146002 : 272741003 = 7771000"))
-          nnf (owl/necessary-normal-form *reasoner* cf)]
-      (is (= :subtype-of (:cf/definition-status nnf)))
-      (is (contains? (:cf/ungrouped nnf) [272741003 [:concept 7771000]])
-          "laterality refinement should be preserved in NNF")
-      (is (seq (:cf/groups nnf))
-          "inherited groups should also be present")))
-
-  (testing "procedure+method NNF focus concepts match classification PPS"
-    (let [cf (scg/ctu->cf (scg/str->ctu "71388002 : { 260686004 = 129304002 }"))
-          nnf (owl/necessary-normal-form *reasoner* cf)
-          result (owl/classify *reasoner* cf)]
-      (is (= :subtype-of (:cf/definition-status nnf)))
-      (is (= (:cf/focus-concepts nnf) (:proximal-primitive-supertypes result))
-          "NNF focus concepts should be the proximal primitive supertypes"))))
+  (testing "a concept has its released parents, primitive or defined"
+    (is (= (store/parent-relationships-of-type *store* 80146002 snomed/IsA)
+           (:cf/focus-concepts (nnf "80146002")))))
+  (testing "a refined concept keeps the refinement"
+    (let [result (nnf "80146002 : 272741003 = 7771000")]
+      (is (= #{80146002} (:cf/focus-concepts result)))
+      (is (contains? (:cf/ungrouped result) [272741003 [:concept 7771000]]))))
+  (testing "attributes are inherited from a parent inferred through a GCI axiom"
+    (is (contains? (:cf/groups (nnf "404684003 : { 363714003 = 364320009 }"))
+                   #{[246454002 [:concept 1156670009]]})))
+  (testing "concrete values are inherited"
+    (is (contains? (:cf/ungrouped (nnf "1306891009")) [1142139005 [:numeric 2]])))
+  (testing "a concept without an OWL axiom is an error"
+    (is (thrown? Exception (nnf "26178411000001108")))))
 
 (deftest ^:live classification-ecl
   (doseq [{:keys [description expression expected contains excludes]} ecl-cases]

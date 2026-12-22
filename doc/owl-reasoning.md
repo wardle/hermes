@@ -10,8 +10,8 @@ OWL reasoning provides:
   and proximal primitive supertypes for post-coordinated expressions
 - **Subsumption** — more accurate than structural subsumption for complex 
   expressions, correctly handling GCI axioms
-- **Necessary Normal Form (NNF)** — a canonical representation with proximal 
-  primitive supertypes as focus concepts and all necessary relationships
+- **Necessary Normal Form (NNF)** — the inferred view of an expression, 
+  with proximal supertypes as focus concepts and all necessary relationships
 
 ## Availability
 

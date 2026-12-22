@@ -195,83 +195,139 @@
 
 ;;;; ── NNF (pure functions) ──
 
-(defn- chain-redundant?
-  "True if attribute `attr` in `group` is redundant due to a property chain.
-  `property-chains` is {inferred-type #{[source dest] ...}}.
-  `rel-targets-fn` is (fn [concept-id type-id] => #{target-ids}) — returns
-  the target concepts for a given relationship type on a concept.
-  `is-a-fn` is (fn [child parent] => boolean)."
-  [property-chains rel-targets-fn is-a-fn group [type-id [tag value-id] :as attr]]
-  (when (and (= :concept tag) (contains? property-chains type-id))
-    (some (fn [[source-type dest-type]]
-            (some (fn [[other-type [other-tag other-value]]]
-                    (when (and (= :concept other-tag)
-                               (= other-type source-type))
-                      (let [targets (rel-targets-fn other-value dest-type)]
-                        (or (contains? targets value-id)
-                            (some #(is-a-fn value-id %) targets)))))
-                  (disj group attr)))
-          (get property-chains type-id))))
+(defn- value-concept-ids
+  "Return the concepts of which an attribute value is a subtype: a concept
+  itself, or the focus concepts of a nested expression."
+  [[tag value]]
+  (case tag
+    :concept #{value}
+    :expression (:cf/focus-concepts value)
+    #{}))
+
+(declare attribute-implies?)
+
+(defn- expression-implies?
+  "Does nested expression `b` imply nested expression `a`?"
+  [{:keys [is-a? attributes] :as ops} b a]
+  (let [inherited (map attributes (:cf/focus-concepts b))
+        ungrouped (into (set (:cf/ungrouped b)) (mapcat :ungrouped) inherited)
+        groups    (into (set (:cf/groups b)) (mapcat :groups) inherited)]
+    (and (every? (fn [parent] (some #(is-a? % parent) (:cf/focus-concepts b))) (:cf/focus-concepts a))
+         (every? (fn [attr] (some #(attribute-implies? ops % attr) ungrouped)) (:cf/ungrouped a))
+         (every? (fn [group] (some (fn [g] (every? (fn [attr] (some #(attribute-implies? ops % attr) g)) group)) groups))
+                 (:cf/groups a)))))
+
+(defn- value-implies?
+  "Is attribute value `b` the same as, or a subtype of, value `a`?"
+  [{:keys [is-a?] :as ops} [tag-b v-b :as b] [tag-a v-a]]
+  (case tag-a
+    :concept    (some #(is-a? % v-a) (value-concept-ids b))
+    :expression (case tag-b
+                  :concept    (expression-implies? ops {:cf/focus-concepts #{v-b}} v-a)
+                  :expression (expression-implies? ops v-b v-a)
+                  false)
+    :numeric    (and (= :numeric tag-b) (== v-a v-b))
+    (= [tag-a v-a] b)))
+
+(defn- chain-implies?
+  "Does attribute `b` imply attribute `a` through a property chain? Given a
+  chain of `source` and `dest` that implies the type of `a`, it does if the type
+  of `b` is `source` or a subtype, and the value of `b` has a relationship of
+  type `dest` to the value of `a` or a subtype."
+  [{:keys [is-a? chains rel-targets]} [type-b value-b] [type-a [tag-a v-a]]]
+  (when (= :concept tag-a)
+    (some (fn [[source dest]]
+            (and (is-a? type-b source)
+                 (some (fn [concept-id] (some #(is-a? % v-a) (rel-targets concept-id dest)))
+                       (value-concept-ids value-b))))
+          (get chains type-a))))
+
+(defn- attribute-implies?
+  "Does attribute `b` make attribute `a` redundant? These are the two rules at
+  https://docs.snomed.org/snomed-ct-specifications/snomed-ct-owl-reference-set-specification/design-considerations/2.5-generating-necessary-normal-form-relationships-from-the-owl-refsets"
+  [{:keys [is-a?] :as ops} [type-b value-b :as b] [type-a value-a :as a]]
+  (boolean
+    (or (and (is-a? type-b type-a) (value-implies? ops value-b value-a))
+        (chain-implies? ops b a))))
+
+(defn- remove-implied
+  "Remove from `coll` each item implied by another. Of items that imply each
+  other, the first is kept. `implies?` is a function of two items, whether the
+  first implies the second."
+  [implies? coll]
+  (reduce (fn [acc x]
+            (if (some #(implies? % x) acc)
+              acc
+              (conj (into [] (remove #(implies? x %)) acc) x)))
+          [] coll))
 
 (defn compute-nnf
-  "Compute the Necessary Normal Form from pre-collected classification data.
+  "Compute a necessary normal form from classification data.
 
   Parameters:
-  - pps-ids         : set of proximal primitive supertype concept IDs
-  - cf-expression   : input CF expression (carries user-supplied refinements)
-  - inherited-attrs : {:ungrouped #{...} :groups #{...}} collected from PPSs
-  - opts map:
-    :reduce-attrs   — (fn [attrs] => attrs') — Rule 1 within-group redundancy
-    :reduce-groups  — (fn [groups] => groups') — Rule 1 cross-group redundancy
-    :chains         — {type-id #{[source dest] ...}} property chain rules
-    :rel-targets    — (fn [concept-id type-id] => #{target-ids})
-    :is-a?          — (fn [child-id parent-id] => boolean)
+  - ops           : operations on concepts, a map of
+    :is-a?        — (fn [child-id parent-id] => boolean), true if the same
+    :chains       — {type-id #{[source dest] ...}} property chains
+    :rel-targets  — (fn [concept-id type-id] => #{target-ids})
+    :attributes   — (fn [concept-id] => {:ungrouped #{...} :groups #{...}})
+  - parent-ids    : set of proximal supertypes
+  - inherited     : inherited attributes, {:ungrouped #{...} :groups #{...}}
+  - cf-expression : the classified expression, with its own attributes
+
+  Redundancy is removed within each group, and then between groups. As in the
+  SNOMED OWL Toolkit, an ungrouped attribute is compared as a group of one.
 
   Returns a CF expression with :cf/definition-status :subtype-of."
-  [pps-ids cf-expression inherited-attrs
-   {:keys [reduce-attrs reduce-groups chains rel-targets is-a?]
-    :or   {reduce-attrs identity reduce-groups identity
-           chains {} rel-targets (constantly #{}) is-a? (constantly false)}}]
-  (let [;; 1. Merge inherited + user-supplied
-        all-ungrouped (into (:ungrouped inherited-attrs) (:cf/ungrouped cf-expression))
-        all-groups    (into (:groups inherited-attrs) (:cf/groups cf-expression))
-        ;; 2. Rule 1: type/value subsumption redundancy
-        all-ungrouped (reduce-attrs all-ungrouped)
-        all-groups    (->> all-groups
-                          (into #{} (map #(set (reduce-attrs %))))
-                          reduce-groups)
-        ;; 3. Rule 2: property chain redundancy within groups
-        property-chains chains
-        all-groups    (if (seq property-chains)
-                        (->> all-groups
-                             (into #{} (comp
-                                         (map (fn [g]
-                                                (into #{} (remove #(chain-redundant? property-chains
-                                                                                     rel-targets is-a? g %))
-                                                      g)))
-                                         (filter seq))))
-                        all-groups)]
+  [ops parent-ids inherited cf-expression]
+  (let [implies?       (partial attribute-implies? ops)
+        group-implies? (fn [b a] (every? (fn [attr] (some #(implies? % attr) (:attrs b))) (:attrs a)))
+        groups         (->> (concat (map (fn [attr] {:ungrouped? true :attrs [attr]})
+                                         (concat (:ungrouped inherited) (:cf/ungrouped cf-expression)))
+                                    (map (fn [group] {:attrs (remove-implied implies? group)})
+                                         (concat (:groups inherited) (:cf/groups cf-expression))))
+                            (remove-implied group-implies?))
+        ungrouped      (into #{} (comp (filter :ungrouped?) (mapcat :attrs)) groups)
+        grouped        (into #{} (comp (remove :ungrouped?) (map (comp set :attrs))) groups)]
     (cond-> {:cf/definition-status :subtype-of
-             :cf/focus-concepts    pps-ids}
-      (seq all-ungrouped) (assoc :cf/ungrouped all-ungrouped)
-      (seq all-groups)    (assoc :cf/groups all-groups))))
+             :cf/focus-concepts    parent-ids}
+      (seq ungrouped) (assoc :cf/ungrouped ungrouped)
+      (seq grouped)   (assoc :cf/groups grouped))))
 
-(defn collect-inherited-attributes
-  "Collect inferred non-IS-A relationships from the store for a set of concept IDs.
-  The store contains inferred relationships from the RF2 distribution — these
-  are the complete NNF for each pre-coordinated concept, already computed by the
-  OWL Toolkit. No ancestor walking is needed.
-  Returns {:ungrouped #{...} :groups #{...}}."
-  [store concept-ids]
-  (reduce
-    (fn [acc concept-id]
-      (let [{:keys [ungrouped groups]} (scg/properties->attributes
-                                         (store/properties-by-group store concept-id))]
-        (-> acc
-            (update :ungrouped into ungrouped)
-            (update :groups into groups))))
-    {:ungrouped #{} :groups #{}}
-    concept-ids))
+(defn- concrete-value->cf-value
+  "Convert the value of a concrete relationship, such as #250, to a CF value."
+  [^String s]
+  (cond
+    (.startsWith s "#")             (let [n (subs s 1)] [:numeric (or (parse-long n) (bigdec n))])
+    (#{"true" "false"} (str/lower-case s)) [:boolean (parse-boolean (str/lower-case s))]
+    :else                           [:string (str/replace s #"^\"|\"$" "")]))
+
+(defn concept-attributes
+  "Return the attributes of a concept from its relationships, including those
+  with concrete values, as {:ungrouped #{...} :groups #{...}}. The released
+  relationships of a concept are its necessary normal form, so these include
+  everything it inherits."
+  [store concept-id]
+  (let [by-group (reduce-kv (fn [acc group-id props]
+                              (assoc acc group-id
+                                     (into #{} (for [[type-id targets] (dissoc props snomed/IsA), target targets]
+                                                 [type-id [:concept target]]))))
+                            {} (store/properties-by-group store concept-id))
+        by-group (reduce (fn [acc {:keys [relationshipGroup typeId value]}]
+                           (update acc relationshipGroup (fnil conj #{}) [typeId (concrete-value->cf-value value)]))
+                         by-group (store/concrete-values store concept-id))]
+    {:ungrouped (get by-group 0 #{})
+     :groups    (into #{} (filter seq) (vals (dissoc by-group 0)))}))
+
+(defn- nnf-ops
+  "Operations for [[compute-nnf]] that use `store`."
+  [store property-chains]
+  {:is-a?       (fn [child-id parent-id] (or (= child-id parent-id) (store/is-a? store child-id parent-id)))
+   :chains      property-chains
+   :rel-targets (fn [concept-id type-id]
+                  (if (contains? (get property-chains type-id) [type-id type-id]) ;; transitive
+                    (disj (store/all-parents store concept-id type-id) concept-id)
+                    (store/parent-relationships-of-type store concept-id type-id)))
+   :attributes  #(concept-attributes store %)})
 
 ;;;; ── Service Layer ──
 
@@ -362,10 +418,8 @@
     Aligns with the FHIR CodeSystem $subsumes operation.")
   (-necessary-normal-form [this cf-expression]
     "Return the Necessary Normal Form of a CF expression after classification.
-    The NNF expresses the concept in terms of its proximal primitive supertypes
-    plus all necessary role relationships. Returns a CF expression with
-    :cf/definition-status :subtype-of and :cf/focus-concepts set to the
-    proximal primitive supertypes.")
+    Returns a CF expression with :cf/definition-status :subtype-of and
+    :cf/focus-concepts set to the proximal supertypes.")
   (-close [this]
     "Release resources held by the reasoner."))
 
@@ -477,6 +531,16 @@
       (finally
         (.unlock lock)))))
 
+(defn- check-focus-concepts
+  "Throw if a focus concept is not in the ontology. The reasoner can infer
+  nothing about a concept without an OWL axiom, such as one from an extension
+  released without them."
+  [^OWLOntology ontology ^OWLDataFactory factory ^DefaultPrefixManager pm cf-expression]
+  (when-let [missing (seq (remove #(.containsClassInSignature ontology (.getIRI (.getOWLClass factory (str ":" %) pm)))
+                                  (:cf/focus-concepts cf-expression)))]
+    (throw (ex-info (str "no OWL axiom for concept: " (str/join ", " missing))
+                    {:error :not-supported :concept-ids missing}))))
+
 (defrecord SimpleReasoner
   [^OWLOntology ontology
    ^OWLDataFactory factory
@@ -502,17 +566,16 @@
             b-subs-a :subsumed-by
             :else    :not-subsumed)))))
   (-necessary-normal-form [_ cf-expression]
+    (check-focus-concepts ontology factory prefix-manager cf-expression)
     (with-temp-axioms ontology factory prefix-manager reasoner lock [cf-expression]
       (fn [[^OWLClass temp-cls]]
-        (let [pps-ids   (->> (proximal-primitive-supertypes ontology reasoner temp-cls)
-                             (keep parse-iri->concept-id) set)
-              inherited (collect-inherited-attributes store (:cf/focus-concepts cf-expression))]
-          (compute-nnf pps-ids cf-expression inherited
-                       {:reduce-attrs  #(scg/remove-subsumed-attributes store %)
-                        :reduce-groups #(scg/remove-subsumed-groups store %)
-                        :chains        property-chains
-                        :rel-targets   #(store/parent-relationships-of-type store %1 %2)
-                        :is-a?         #(store/is-a? store %1 %2)})))))
+        (let [{:keys [equivalent-concepts direct-super-concepts]} (query-classification ontology reasoner temp-cls)
+              inherited (map #(concept-attributes store %) (into equivalent-concepts direct-super-concepts))]
+          (compute-nnf (nnf-ops store property-chains)
+                       direct-super-concepts
+                       {:ungrouped (into #{} (mapcat :ungrouped) inherited)
+                        :groups    (into #{} (mapcat :groups) inherited)}
+                       cf-expression)))))
   (-close [_] (.dispose reasoner))
   Closeable
   (close [this] (-close this)))
@@ -548,18 +611,18 @@
 (defn necessary-normal-form
   "Return the Necessary Normal Form (NNF) of a CF expression after classification.
 
-  The NNF expresses a concept/expression in terms of:
-  1. Proximal primitive supertypes — the most specific primitive ancestors in
-     the inferred hierarchy (from the OWL reasoner)
-  2. All necessary role relationships — inherited from the proximal primitive
-     supertypes plus user-supplied refinements, with redundancies removed
+  This is the form in which SNOMED CT releases the inferred relationships of a
+  concept:
+  1. Proximal supertypes, whether primitive or defined, as focus concepts
+  2. All necessary attributes, both stated and inherited from the supertypes,
+     without those that another attribute makes redundant
 
-  Redundancy removal applies two rules:
-  - Rule 1: attributes subsumed by a more specific attribute with the same type
-  - Rule 2: attributes implied by property chains (e.g., direct-substance ∘
-    is-modification-of → direct-substance)
+  General concept inclusion axioms contribute only through the supertypes that
+  they infer. A normal form is not suitable for testing subsumption: see
+  [[subsumes?]].
 
-  Returns a CF expression with :cf/definition-status :subtype-of.
+  Returns a CF expression with :cf/definition-status :subtype-of. Throws if a
+  focus concept has no OWL axiom.
 
   See: SNOMED OWL Toolkit RelationshipNormalFormGenerator"
   [reasoner cf-expression]
@@ -619,13 +682,15 @@
     :boolean    (if value "TRUE" "FALSE")))
 
 (defn- cf-attr->ecl
-  "Render a CF attribute [type-id [tag value]] as an ECL attribute constraint."
+  "Render a CF attribute [type-id [tag value]] as an ECL attribute constraint.
+  The attribute name uses descendant-or-self (<<), as a more specific attribute
+  satisfies a less specific one."
   [[type-id value]]
-  (str type-id " = " (cf-value->ecl value)))
+  (str "<< " type-id " = " (cf-value->ecl value)))
 
 (defn cf->ecl*
   "Render a classifiable form expression as an ECL expression constraint string.
-  Focus concepts use descendant-or-self (<<), concept attribute values use
+  Focus concepts, attribute names and concept attribute values use
   descendant-or-self (<<). Concrete values use exact match.
 
   This is a pure rendering function — it does not invoke the reasoner. Use
@@ -656,8 +721,8 @@
   using OWL reasoning.
 
   If the reasoner finds a pre-coordinated equivalent, returns `<< concept-id`.
-  Otherwise computes the Necessary Normal Form — proximal primitive supertypes
-  plus all necessary relationships — and renders it as an ECL refinement
+  Otherwise computes the Necessary Normal Form — proximal supertypes plus all
+  necessary relationships — and renders it as an ECL refinement
   constraint with descendant-or-self (<<) operators on concept values.
 
   The resulting ECL, when evaluated against a SNOMED index, approximates
@@ -698,13 +763,9 @@
   (classify reasoner (scg/ctu->cf (scg/str->ctu
     "64572001 |disease| : { 363698007 |finding site| = 71341001 |bone structure of femur|, 116676008 |associated morphology| = 72704001 |fracture| }")))
 
-  ;; Necessary Normal Form: express an expression in terms of its proximal
-  ;; primitive supertypes + all inherited relationships. The NNF is always primitive.
+  ;; Necessary Normal Form: the parents and attributes in the released
+  ;; relationships. The NNF is always primitive.
   (necessary-normal-form reasoner (scg/ctu->cf (scg/str->ctu "80146002")))
-  ;; => {:cf/definition-status :subtype-of
-  ;;     :cf/focus-concepts #{<primitive supers>}
-  ;;     :cf/groups #{#{[260686004 [:concept 129304002]] [405813007 [:concept 66754008]]}}}
-  ;; The groups now include inherited relationships from the concept's definition.
 
   ;; NNF of a post-coordinated expression merges user refinements with inherited:
   (necessary-normal-form reasoner (scg/ctu->cf (scg/str->ctu
@@ -724,11 +785,11 @@
 
   ;; A post-coordinated expression has no equivalent — uses NNF:
   (cf->ecl reasoner (scg/ctu->cf (scg/str->ctu "80146002 : 272741003 = 7771000")))
-  ;; => "<< prim1 : 272741003 = << 7771000, { ... }"
+  ;; => "<< 80146002 : << 272741003 = << 7771000, { ... }"
 
   ;; Pure rendering without reasoner:
   (cf->ecl* (scg/ctu->cf (scg/str->ctu "80146002 : 272741003 = 7771000")))
-  ;; => "<< 80146002 : 272741003 = << 7771000"
+  ;; => "<< 80146002 : << 272741003 = << 7771000"
 
   (stop-reasoner reasoner)
   (hermes/close svc))
