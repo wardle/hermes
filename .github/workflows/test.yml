@@ -33,11 +33,22 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/deps.edn') }}
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/deps.edn', '.github/workflows/test.yml') }}
           restore-keys: ${{ runner.os }}-m2
 
-      - name: Install dependencies
+      # The first job to finish saves the cache for every job and workflow, so each
+      # job fetches the dependencies for every alias, including those it does not use
+      - name: Install test dependencies
         run: clojure -P -M:test
+
+      - name: Install compilation check dependencies
+        run: clojure -P -M:dev:owl:check
+
+      - name: Install Lucene 10 dependencies
+        run: clojure -P -M:lucene10:test
+
+      - name: Install server dependencies
+        run: clojure -P -M:run
 
       - name: Compilation check
         run:  clojure -M:dev:owl:check
