@@ -2,7 +2,6 @@
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
-            [com.eldrix.hermes.cmd.core]
             [com.eldrix.hermes.cmd.mcp :as mcp]
             [com.eldrix.hermes.core :as hermes]))
 

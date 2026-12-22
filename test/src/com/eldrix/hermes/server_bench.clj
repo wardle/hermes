@@ -16,7 +16,6 @@
 
 (def ^:private server-available?
   (try
-    (requiring-resolve 'com.eldrix.hermes.cmd.core/-main) ;; registers LocalDate JSON writer
     (requiring-resolve 'com.eldrix.hermes.cmd.server/start!)
     true
     (catch Exception _

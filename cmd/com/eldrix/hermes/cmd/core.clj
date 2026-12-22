@@ -9,7 +9,7 @@
 (ns com.eldrix.hermes.cmd.core
   (:gen-class)
   (:require
-   [clojure.data.json :as json]
+   [charred.api :as charred]
    [clojure.pprint :as pp]
    [clojure.string :as str]
    [clojure.tools.logging.readable :as log]
@@ -23,17 +23,7 @@
    [expound.alpha :as expound])
   (:import (clojure.lang ExceptionInfo)
            (java.io PrintStream)
-           (java.net ConnectException)
-           (java.time LocalDate)
-           (java.time.format DateTimeFormatter)))
-
-;; Register LocalDate as a JSON writer for clojure.data.json
-(defn- write-local-date [^LocalDate o ^Appendable out _options]
-  (.append out \")
-  (.append out (.format DateTimeFormatter/ISO_DATE o))
-  (.append out \"))
-
-(extend LocalDate json/JSONWriter {:-write write-local-date})
+           (java.net ConnectException)))
 
 (defn- log-module-dependency-problems [svc]
   (let [problem-deps (seq (hermes/module-dependency-problems svc))]
@@ -98,7 +88,7 @@
 (defn status [{:keys [db verbose modules refsets] fmt :format} _]
   (let [st (hermes/status db {:counts? true :modules? (or verbose modules) :installed-refsets? (or verbose refsets) :log? false})]
     (case fmt
-      :json (json/pprint st)
+      :json (println (charred/write-json-str st :indent-str "  "))
       (clojure.pprint/pprint st))))
 
 (defn mcp [{:keys [db locale owl]} _]
