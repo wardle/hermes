@@ -8,6 +8,9 @@ on:
   schedule:
     - cron: '0 14 8-14 * 3' # Second Wednesday of every month at 2pm
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
