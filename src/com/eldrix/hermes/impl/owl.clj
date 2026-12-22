@@ -33,7 +33,8 @@
            (org.semanticweb.owlapi.reasoner OWLReasoner InferenceType)
            (org.semanticweb.owlapi.util DefaultPrefixManager)
            (org.semanticweb.owlapi.vocab OWL2Datatype)
-           (org.semanticweb.elk.owlapi ElkReasonerFactory)))
+           (org.semanticweb.elk.owlapi ElkReasoner ElkReasonerFactory)
+           (org.semanticweb.elk.reasoner.stages InstanceTaxonomyState)))
 
 (set! *warn-on-reflection* true)
 
@@ -548,8 +549,9 @@
   "The map in which ELK 0.6.0 records the classes of individuals. ELK adds to it
   whenever it reclassifies a concept, as it may for a query, and never removes
   what it replaces. SNOMED CT has no individuals, so it can be cleared."
-  ^Map [^OWLReasoner reasoner]
-  (reduce private-field reasoner ["reasoner_" "instanceTaxonomyState" "taxonomy_" "wrapperMap_"]))
+  ^Map [^ElkReasoner reasoner]
+  (let [^InstanceTaxonomyState state (private-field (.getInternalReasoner reasoner) "instanceTaxonomyState")]
+    (private-field (.getTaxonomy state) "wrapperMap_")))
 
 ;; Expressions are given to the reasoner as queries, and never added to the
 ;; ontology, as ELK would then reclassify every concept that they subsume.
