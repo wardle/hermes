@@ -7,7 +7,7 @@
 ; SPDX-License-Identifier: EPL-2.0
 ;;;;
 (ns com.eldrix.hermes.download
-  (:require [clojure.data.json :as json]
+  (:require [charred.api :as charred]
             [clojure.java.io :as io]
             [clojure.pprint :as pp]
             [clojure.spec.alpha :as s]
@@ -95,7 +95,7 @@
   (some-> (str mlds-base-url "/api/releasePackages")
           hc/get
           :body
-          (json/read-str :key-fn keyword)))
+          (charred/read-json :key-fn keyword)))
 
 (defn make-mlds-id
   [{:keys [member releasePackageId]}]
@@ -155,7 +155,7 @@
       (= 401 status)
       (log/error "invalid credentials. check username and password")
       (= 500 status)                                        ;; unfortunately, if the user is not authorised, the MLDS server returns 500 with JSON data
-      (let [body' (json/read-str (slurp body))]
+      (let [body' (charred/read-json (slurp body))]
         (throw (ex-info (str "Unable to download: " (get body' "message")) {:url url :status status :body body'})))
       (or (not= 200 status) error)
       (throw (ex-info "Unable to download" {:url url :status status :http-error error :body (slurp body)}))

@@ -8,9 +8,9 @@
 ;;;;
 (ns com.eldrix.hermes.importer
   "Provides import functionality for processing directories of files"
-  (:require [clojure.core.async :as a]
+  (:require [charred.api :as charred]
+            [clojure.core.async :as a]
             [clojure.data.csv :as csv]
-            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.spec.alpha :as s]
             [clojure.tools.logging.readable :as log]
@@ -76,7 +76,7 @@
         default (when parent {:name (.getName parent)})]
     (try
       (-> default                                           ;; start with sane default
-          (merge (json/read-str (slurp f) :key-fn keyword :value-fn read-metadata-value)) ;; read in metadaa
+          (merge (charred/read-json (slurp f) :key-fn keyword :value-fn read-metadata-value)) ;; read in metadaa
           (update :modules update-keys (fn [x] (-> x name parse-long)))) ;; return all module identifiers as longs
       (catch Throwable e (log/warn e "Invalid metadata in distribution file" (:name default))
              (assoc default :error "Invalid metadata in distribution file")))))
