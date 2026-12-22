@@ -12,7 +12,7 @@
   com.cnuernber/charred                    {:mvn/version "1.050"}
   com.eldrix/hermes-java-api               {:mvn/version "1.0.36"}
   com.google.re2j/re2j                     {:mvn/version "1.9"}
-  com.eldrix/trud                          {:mvn/version "1.0.119"}
+  com.eldrix/trud                          {:mvn/version "1.0.123"}
   hato/hato                                {:mvn/version "1.0.0"}
   instaparse/instaparse                    {:mvn/version "1.5.0"}
   io.netty/netty-buffer                    ^:antq/exclude {:mvn/version "4.1.142.Final"}
