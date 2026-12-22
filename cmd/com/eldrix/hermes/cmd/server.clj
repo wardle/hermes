@@ -96,26 +96,33 @@
          (assoc ctx :response (ok item))
          ctx))}))
 
+(defn invalid-request
+  "Return `ctx` with a 400 response that reports `message`."
+  [ctx message]
+  (assoc ctx :response {:status 400 :body {:error :invalid-value :message message}}))
+
 (def service-error-handler
-  "Pedestal wraps all exceptions in ex-info. The following keys are defined in its exception data map:
-  - :execution-id   - unique value
-  - :stage          - :enter or :leave
+  "Report an exception thrown while handling a request. Pedestal wraps the
+  exception in an ex-info whose data has these keys:
+  - :exception-type - keywordized form of the exception's Java class name
+  - :exception      - the exception itself
   - :interceptor    - the :name of the interceptor
-  - :exception-type - keywordized form of the exception's Java class name.
-  See https://pedestal.io/pedestal/0.8/reference/error-handling.html for more information."
+  - :stage          - :enter or :leave
+  Anything not matched here is left for Pedestal to report as a 500.
+  See https://pedestal.io/pedestal/0.8/reference/error-handling.html"
   (intc/interceptor
     {:name ::error
      :error
      (fn [ctx err]
        (match/match [(ex-data err)]
-         [{:exception-type :java.lang.NumberFormatException}]
-         (assoc ctx :response {:status 400
-                               :body   {:error   "invalid number"
-                                        :message (ex-message err)}})
+         [{:exception-type :java.lang.NumberFormatException :exception ex}]
+         (invalid-request ctx (str "invalid number: " (ex-message ex)))
 
-         [{:exception-type :clojure.lang.ExceptionInfo}]
-         (let [ex (ex-cause err)]                           ;; unwrap error message as all Pedestal exceptions are wrapped in 'ex-info'
-           (assoc ctx :response {:status 400 :body (merge {:error (ex-message ex)} (ex-data ex))}))
+         ;; an ex-info that names its kind of error
+         [{:exception (ex :guard (comp :error ex-data))}]
+         (assoc ctx :response {:status 400
+                               :body   (assoc (select-keys (ex-data ex) [:error :s :line :column :text])
+                                         :message (ex-message ex))})
 
          :else
          (assoc ctx :io.pedestal.interceptor.chain/error err)))}))
@@ -262,7 +269,7 @@
              params' (if langs (assoc params :accept-language langs) params)]
          (if (< 0 max-hits 10000)
            (assoc ctx :result (or (hermes/search svc (assoc params' :max-hits max-hits)) []))
-           (assoc ctx :response {:status 400 :body {:error "invalid parameter: maxHits"}}))))}))
+           (invalid-request ctx "invalid parameter: maxHits"))))}))
 
 (def get-expand
   (intc/interceptor
@@ -276,9 +283,9 @@
                                    (parse-flag (get-in ctx [:request :params :include-historic])))] ; avoid breaking change - support legacy parameter
          (cond
            (str/blank? ecl)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: ecl"}})
+           (invalid-request ctx "missing parameter: ecl")
            (and include-historic? preferred?)               ;; while possible to implement, this combination would not make sense
-           (assoc ctx :response {:status 400 :body {:error "invalid parameters: nonsensical use of both 'includeHistoric' and 'preferred'"}})
+           (invalid-request ctx "invalid parameters: nonsensical use of both 'includeHistoric' and 'preferred'")
            include-historic?
            (assoc ctx :result (hermes/expand-ecl-historic svc ecl))
            preferred?
@@ -301,9 +308,9 @@
              include-historic? (parse-flag (get-in ctx [:request :params :includeHistoric]))]
          (cond
            (str/blank? ecl)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: ecl"}})
+           (invalid-request ctx "missing parameter: ecl")
            (empty? concept-ids)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: conceptId"}})
+           (invalid-request ctx "missing parameter: conceptId")
            :else
            (let [concept-ids' (if include-historic? (hermes/with-historical svc concept-ids) concept-ids)]
              (assoc ctx :result (hermes/intersect-ecl svc concept-ids' ecl))))))}))
@@ -334,11 +341,11 @@
              mode' (if (= "owl" mode) :owl :structural)]
          (cond
            (str/blank? a)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: a"}})
+           (invalid-request ctx "missing parameter: a")
            (str/blank? b)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: b"}})
+           (invalid-request ctx "missing parameter: b")
            (and (= :owl mode') (not= :active (hermes/reasoning-status svc)))
-           (assoc ctx :response {:status 422 :body {:error "OWL reasoning unavailable"}})
+           (assoc ctx :response {:status 422 :body {:error :not-supported :message "OWL reasoning unavailable"}})
            :else
            (assoc ctx :result {:outcome (name (hermes/subsumes svc a b :mode mode'))}))))}))
 
@@ -351,7 +358,7 @@
      (fn [{::keys [svc] :as ctx}]
        (let [expression (get-in ctx [:request :params :expression])]
          (if (str/blank? expression)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: expression"}})
+           (invalid-request ctx "missing parameter: expression")
            (assoc ctx :result (hermes/classify-expression svc expression)))))}))
 
 (def get-necessary-normal-form
@@ -363,7 +370,7 @@
      (fn [{::keys [svc] :as ctx}]
        (let [expression (get-in ctx [:request :params :expression])]
          (if (str/blank? expression)
-           (assoc ctx :response {:status 400 :body {:error "missing parameter: expression"}})
+           (invalid-request ctx "missing parameter: expression")
            (assoc ctx :result (hermes/necessary-normal-form svc expression)))))}))
 
 (def ^:private base-routes

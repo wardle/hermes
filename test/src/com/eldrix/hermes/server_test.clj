@@ -6,7 +6,7 @@
             [com.eldrix.hermes.core :as hermes]
             [io.pedestal.connector.test :refer [response-for]]
             [io.pedestal.http.route :as route])
-  (:import (java.net ServerSocket URI)
+  (:import (java.net ServerSocket URI URLEncoder)
            (java.net.http HttpClient HttpClient$Version HttpRequest HttpResponse$BodyHandlers)))
 
 (def ^:dynamic *svc* nil)
@@ -29,7 +29,12 @@
                                     :get (*url-for* ::server/get-concept :path-params {:concept-id "80146002"})
                                     :headers {"accept" "application/edn"}))))
   (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "123"})))))
-  (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "abc"}))))))
+  (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "abc"})))))
+  (let [resp (response-for *connector* :get (*url-for* ::server/get-concept :path-params {:concept-id "99999999999999999999"}))
+        body (json/read-str (:body resp))]
+    (is (= 400 (:status resp)))
+    (is (= "invalid-value" (get body "error")))
+    (is (contains? body "message"))))
 
 (deftest ^:live get-concept-descriptions
   (is (= 200 (:status (response-for *connector* :get (*url-for* ::server/get-concept-descriptions :path-params {:concept-id "24700007"})))))
@@ -66,11 +71,25 @@
         (is (= 200 (:status resp)))
         (is (= "equivalent" (get (json/read-str (:body resp)) "outcome")))))
     (testing "missing parameter a"
-      (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?b=24700007"))))))
+      (let [resp (response-for *connector* :get (str subsumes-url "?b=24700007"))
+            body (json/read-str (:body resp))]
+        (is (= 400 (:status resp)))
+        (is (= "invalid-value" (get body "error")))
+        (is (contains? body "message"))))
     (testing "missing parameter b"
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007"))))))
     (testing "non-existent concept returns 400"
-      (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=100000102"))))))
+      (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007&b=100000102"))
+            body (json/read-str (:body resp))]
+        (is (= 400 (:status resp)))
+        (is (= "invalid-expression" (get body "error")))
+        (is (contains? body "message"))))
+    (testing "syntax error returns 400"
+      (let [resp (response-for *connector* :get (str subsumes-url "?a=24700007%20%3A&b=24700007"))
+            body (json/read-str (:body resp))]
+        (is (= 400 (:status resp)))
+        (is (= #{"error" "message" "line" "column" "text"} (set (keys body))))
+        (is (= "syntax-error" (get body "error")))))
     (testing "invalid concept ID (bad check digit) returns 400"
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700001"))))))))
 
@@ -93,7 +112,18 @@
     (testing "missing conceptId parameter"
       (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007"))))))
     (testing "invalid conceptId returns 400"
-      (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007&conceptId=abc"))))))))
+      (is (= 400 (:status (response-for *connector* :get (str intersect-url "?ecl=<<24700007&conceptId=abc"))))))
+    (testing "invalid ECL returns 400 with the kind of error"
+      (doseq [[ecl kind] [["<<" "syntax-error"]
+                          ["<< 24700001" "invalid-code"]
+                          ["LOINC#54486-6" "not-supported"]
+                          ["< 404684003 : 100000102 = *" "invalid-value"]]]
+        (let [resp (response-for *connector* :get (str intersect-url "?conceptId=24700007&ecl=" (URLEncoder/encode ecl "UTF-8")))
+              body (json/read-str (:body resp))]
+          (is (= 400 (:status resp)) ecl)
+          (is (= kind (get body "error")) ecl)
+          (is (contains? body "message") ecl)
+          (is (empty? (remove #{"error" "message" "s" "line" "column" "text"} (keys body))) ecl))))))
 
 (deftest ^:live cleartext-http2-disabled
   (let [port (with-open [socket (ServerSocket. 0)] (.getLocalPort socket))
