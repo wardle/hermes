@@ -111,7 +111,7 @@
         (log-module-dependency-problems svc)
         (when owl
           (when-not @reasoner/owl-loaded?
-            (throw (ex-info "OWL libraries not found on classpath" {})))
+            (throw (ex-info "OWL libraries not found on classpath" {:error :not-supported})))
           (future (hermes/activate-reasoner svc)))
         (mcp/start! svc out-stream))
       (finally

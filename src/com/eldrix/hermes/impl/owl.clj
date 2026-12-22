@@ -136,14 +136,14 @@
         parser   (OWLFunctionalSyntaxOWLParser.)]
     (fn deserialize [^String owl-expression]
       (when (str/blank? owl-expression)
-        (throw (ex-info "OWL expression is blank" {:owl-expression owl-expression})))
+        (throw (ex-info "OWL expression is blank" {:error :invalid-value :owl-expression owl-expression})))
       (let [expr (.replaceAll owl-expression "\\broleGroup\\b" "609096000")
             doc  (str ontology-doc-start expr ontology-doc-end)]
         (.parse parser (StringDocumentSource. doc) ontology config)
         (let [axioms (.getAxioms ontology)]
           (when (empty? axioms)
             (throw (ex-info "OWL expression produced no axiom"
-                            {:owl-expression owl-expression})))
+                            {:error :invalid-value :owl-expression owl-expression})))
           (let [axiom (first axioms)]
             (.removeAxioms ontology axioms)
             axiom))))))

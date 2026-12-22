@@ -120,7 +120,7 @@
       (parser row)
       (catch Exception e
         (throw (ex-info (str "Invalid row in '" file "'\n" (pr-str headings) "\n" (pr-str row))
-                        {:file file :headings headings :row row} e))))))
+                        {:error :invalid-value :file file :headings headings :row row} e))))))
 
 (defn process-file
   "Process the specified file, streaming batched results to the channel

@@ -263,7 +263,7 @@
                   :installed    installed}]                 ;; what is installed
          (log/error "No language reference set installed matching requested fallback (default) locale." err)
          (log/error "Explicitly choose a different default locale or install additional distributions")
-         (throw (ex-info "No language reference set installed matching requested fallback (default) locale." err))))
+         (throw (ex-info "No language reference set installed matching requested fallback (default) locale." (assoc err :error :not-found)))))
      (fn
        ([]
         fallback-refset-ids)

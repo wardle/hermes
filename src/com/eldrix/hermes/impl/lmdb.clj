@@ -102,7 +102,7 @@
   (let [f' ^File (io/file f)]
     (when-not (.exists f')
       (if read-only?
-        (throw (ex-info "Store not found and opening in read-only mode" {:f f}))
+        (throw (ex-info "Store not found and opening in read-only mode" {:error :not-found :f f}))
         (Files/createDirectory (.toPath f') (make-array FileAttribute 0))))
     (let [root-path (.toPath f')
           core-f (.toFile (.resolve root-path "core.db"))
@@ -200,7 +200,7 @@
   a map of database name to the number of entries copied."
   [^Env env ^File f]
   (when (.exists f)
-    (throw (ex-info "File already exists" {:f f})))
+    (throw (ex-info "File already exists" {:error :invalid-value :f f})))
   (let [names (.getDbiNames env)
         srcs (mapv #(.openDbi env ^bytes % (make-dbi-flags true)) names)
         staging (File. (str (.getPath f) ".tmp"))]
