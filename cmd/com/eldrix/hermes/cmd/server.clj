@@ -461,7 +461,6 @@
          interceptors/not-found
          (inject-svc svc)
          route/query-params
-         route/path-params-decoder
          (sec-headers/secure-headers {})
          coerce-body
          service-error-handler

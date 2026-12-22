@@ -62,6 +62,12 @@
   (is (= 200 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "24700007"})))))
   (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "123"}))))))
 
+(deftest ^:live get-map-from
+  (testing "a URL-encoded code is decoded"
+    (with-redefs [hermes/reverse-map (fn [_ _ code] [{:mapTarget code}])]
+      (let [resp (response-for *connector* :get "/v1/snomed/crossmap/999002271000000101/%23NC")]
+        (is (= [{"mapTarget" "#NC"}] (charred/read-json (:body resp))))))))
+
 (deftest ^:live necessary-normal-form
   (with-redefs [hermes/necessary-normal-form
                 (constantly {:cf/definition-status :subtype-of
