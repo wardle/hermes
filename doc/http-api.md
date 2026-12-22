@@ -470,6 +470,8 @@ Returns equivalent concepts, direct super-concepts and proximal primitive supert
 curl -s 'http://localhost:8080/v1/snomed/necessary-normal-form?expression=73211009:363698007=84301002' | jq .
 ```
 
+Returns the normal form as a compositional grammar string, `{"expression": "<<< ..."}`. See [OWL reasoning](owl-reasoning.md).
+
 ## JSON identifier handling
 
 SNOMED CT identifiers are 64-bit positive integers. Most JSON parsers handle 

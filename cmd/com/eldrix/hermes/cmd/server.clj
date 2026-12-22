@@ -12,6 +12,7 @@
             [clojure.string :as str]
             [clojure.tools.logging.readable :as log]
             [com.eldrix.hermes.core :as hermes]
+            [com.eldrix.hermes.impl.scg :as scg]
             [com.eldrix.hermes.snomed :as snomed]
             [io.pedestal.connector :as conn]
             [io.pedestal.http.content-negotiation :as conneg]
@@ -394,7 +395,8 @@
 
 (def get-necessary-normal-form
   "Compute the Necessary Normal Form (NNF) of a post-coordinated expression.
-  Parameters: expression (SCG string)."
+  Parameters: expression (SCG string).
+  The result has the normal form as an SCG string, without terms."
   (intc/interceptor
     {:name ::get-necessary-normal-form
      :enter
@@ -402,7 +404,10 @@
        (let [expression (get-param (get-in ctx [:request :params]) :expression)]
          (if (str/blank? expression)
            (invalid-request ctx "missing parameter: expression")
-           (assoc ctx :result (hermes/necessary-normal-form svc expression)))))}))
+           (assoc ctx :result {:expression (-> (hermes/necessary-normal-form svc expression)
+                                               scg/cf->ctu
+                                               scg/canonicalize
+                                               scg/ctu->str)}))))}))
 
 (def ^:private base-routes
   #{["/v1/snomed/concepts/:concept-id" :get get-concept :constraints {:concept-id #"[0-9]+"}]

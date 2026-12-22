@@ -62,6 +62,16 @@
   (is (= 200 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "24700007"})))))
   (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "123"}))))))
 
+(deftest ^:live necessary-normal-form
+  (with-redefs [hermes/necessary-normal-form
+                (constantly {:cf/definition-status :subtype-of
+                             :cf/focus-concepts    #{27010001 8613002}
+                             :cf/groups            #{#{[405813007 [:concept 66754008]]
+                                                       [260686004 [:concept 129304002]]}}})]
+    (is (= {:expression "<<< 8613002+27010001:{260686004=129304002,405813007=66754008}"}
+           (:result ((:enter server/get-necessary-normal-form)
+                     {::server/svc *svc* :request {:params {:expression "80146002"}}}))))))
+
 (deftest ^:live expression-subsumes
   (let [subsumes-url (*url-for* ::server/expression-subsumes)]
     (testing "valid subsumption — parent subsumes child"

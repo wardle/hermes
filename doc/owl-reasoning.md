@@ -83,8 +83,25 @@ Returns:
 curl -s 'http://localhost:8080/v1/snomed/necessary-normal-form?expression=73211009:363698007=84301002' | jq .
 ```
 
-The NNF uses proximal primitive supertypes as focus concepts with all necessary 
-relationships — a canonical form useful for comparison and storage.
+Returns the NNF as a compositional grammar string, without terms:
+
+```json
+{"expression": "<<< ..."}
+```
+
+The NNF is the form in which SNOMED CT releases the inferred relationships of a
+concept. Its focus concepts are the proximal supertypes, whether primitive or
+defined, and it has all necessary attributes, including those inherited, without
+redundancy. See
+[Generating Necessary Normal Form Relationships](https://docs.snomed.org/snomed-ct-specifications/snomed-ct-owl-reference-set-specification/design-considerations/2.5-generating-necessary-normal-form-relationships-from-the-owl-refsets).
+It starts with `<<<` because it holds only necessary conditions.
+
+Use the NNF to query or store expressions. Do not compare normal forms to test
+subsumption: use the subsumption endpoint below.
+
+A focus concept without an OWL axiom is reported as a 400 with the error
+`not-supported`. In the UK edition, this includes the concepts of the drug
+extension.
 
 ### Expression subsumption (OWL mode)
 
