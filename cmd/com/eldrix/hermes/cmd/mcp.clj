@@ -10,7 +10,7 @@
   "A native MCP (Model Context Protocol) server for hermes.
   Communicates via stdio using newline-delimited JSON-RPC 2.0."
   (:refer-clojure :exclude [name])
-  (:require [clojure.data.json :as json]
+  (:require [charred.api :as charred]
             [clojure.string :as str]
             [clojure.tools.logging.readable :as log]
             [com.eldrix.hermes.core :as hermes]
@@ -26,7 +26,7 @@
   {"jsonrpc" "2.0" "id" id "error" {"code" code "message" message}})
 
 (defn- write-message! [msg]
-  (let [s (json/write-str msg)]
+  (let [s (charred/write-json-str msg)]
     (.write *out* ^String s)
     (.write *out* "\n")
     (.flush *out*)))
@@ -78,7 +78,7 @@
     (let [result (mcp/call-tool svc name (update-keys (or arguments {}) keyword))]
       (json-rpc-response id
                          {"content" [{"type" "text"
-                                      "text" (json/write-str result)}]}))
+                                      "text" (charred/write-json-str result)}]}))
     (catch Exception e
       (json-rpc-response id
                          {"content" [{"type" "text"
@@ -111,7 +111,7 @@
         (when-let [line (.readLine rdr)]
           (when-not (str/blank? line)
             (try
-              (let [msg (json/read-str line)]
+              (let [msg (charred/read-json line)]
                 (when-let [response (dispatch svc msg)]
                   (write-message! response)))
               (catch Exception e
