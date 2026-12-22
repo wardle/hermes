@@ -158,7 +158,7 @@
       (let [body' (json/read-str (slurp body))]
         (throw (ex-info (str "Unable to download: " (get body' "message")) {:url url :status status :body body'})))
       (or (not= 200 status) error)
-      (throw (ex-info "Unable to download" {:url url :status status :error error :body (slurp body)}))
+      (throw (ex-info "Unable to download" {:url url :status status :http-error error :body (slurp body)}))
       :else
       (try
         (io/copy body target)
@@ -192,7 +192,7 @@
       (if-let [version (if-not release-date (first versions) ;; use the latest version if not release date specified
                                             (first (filter #(= release-date (:publishedAt %)) versions)))]
         (download-mlds-release-files username password version)
-        (throw (ex-info (str "no release version found for release date " release-date) {}))))))
+        (throw (ex-info (str "no release version found for release date " release-date) {:error :not-found}))))))
 
 ;;
 ;;
@@ -210,12 +210,12 @@
   (let [{:keys [f spec]} (distribution nm)
         list-releases? (= "list" (:release-date params))]
     (when-not f
-      (throw (IllegalArgumentException. (str "Unknown provider: " nm))))
+      (throw (ex-info (str "Unknown provider: " nm) {:error :not-found :provider nm})))
     (if-not list-releases?
       (log/info "installing distribution" {:distribution nm :params params})
       (println "\nAvailable releases for distribution" nm ":"))
     (if-not (and spec (s/valid? spec params))
-      (throw (ex-info (str "Invalid parameters for provider '" nm "'") (if spec (s/explain-data spec params) {})))
+      (throw (ex-info (str "Invalid parameters for provider '" nm "'") (assoc (if spec (s/explain-data spec params) {}) :error :invalid-value)))
       (or (f params)
           (when-not list-releases? (log/warn "no files returned" {:provider nm}))))))
 
