@@ -41,6 +41,40 @@ Locale-aware endpoints respect the `Accept-Language` header.
 | `GET /v1/snomed/necessary-normal-form` | Necessary Normal Form (requires `--owl`) |
 | `GET /v1/snomed/status` | Installed distributions and module info |
 
+## Errors
+
+A request that cannot be processed returns a JSON object (or EDN, if requested):
+
+```shell
+curl -s -G 'http://localhost:8080/v1/snomed/expand' --data-urlencode 'ecl=<< 24700007 AND' | jq .
+```
+
+```json
+{
+  "error": "syntax-error",
+  "line": 1,
+  "column": 16,
+  "text": "<< 24700007 AND",
+  "message": "invalid SNOMED ECL expression at line 1, column 16: '<< 24700007 AND'."
+}
+```
+
+| Field | Description |
+|---|---|
+| `error` | Kind of error, such as `invalid-value`, `syntax-error`, `invalid-code`, `not-found` or `not-supported` |
+| `message` | Readable description |
+| `line`, `column`, `text` | Position and source text of a syntax error in an ECL or compositional grammar expression |
+| `s` | The part of the expression at fault, for some other errors |
+
+Use `error` to decide what to do. The text of `message` may change.
+
+| Status | Meaning |
+|---|---|
+| 400 | Missing, invalid or repeated parameter, or an expression that is invalid or uses an unsupported feature |
+| 404 | No such concept or result, or an OWL endpoint on a server started without `--owl`. The body is plain text |
+| 422 | `mode=owl` on `/v1/snomed/subsumes` when OWL reasoning is unavailable |
+| 500 | Internal error |
+
 ## Concept endpoints
 
 ### Get a concept

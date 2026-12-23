@@ -197,9 +197,10 @@ Supported description filters:
   by ID (`typeId = 900000000000013009`)
 - **Dialect filter**: by alias (`dialect = en-gb`) and by ID 
   (`dialectId = 999001261000000100`), including dialect sets 
-  (`dialect = (en-gb en-us)`). Only the `=` operator is supported; `!=` is 
-  not yet implemented, nor are per-dialect acceptability annotations 
-  (e.g. `dialect = (en-gb preferred)`)
+  (`dialect = (en-gb en-us)`). Acceptability can be given for the whole 
+  filter (`dialect = en-gb (prefer)`) or for each dialect in a set 
+  (`dialect = (en-gb (prefer) en-us (accept))`). Only the `=` operator is 
+  supported; `!=` is not yet implemented
 - **Active filter**: `active = true` / `active = 1`, or `active = *` for 
   active and inactive descriptions
 
@@ -245,7 +246,6 @@ Features that will be implemented:
 
 | Feature | Notes |
 |---|---|
-| Per-dialect acceptability annotations | `dialect = (en-gb preferred)` syntax parses but the evaluator does not yet treat the acceptability token as distinct from a dialect alias. |
 | Cardinality + reverse flag | `[3..3] R 127489000 = *`. Combined constraint. |
 | `[0..0]` with `!=` outside a group | Universal quantification. Requires care to implement correctly. Supported within a group. |
 | Reverse flag within a group | `{ R 127489000 = < 27658006 }`. |
