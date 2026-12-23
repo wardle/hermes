@@ -60,7 +60,12 @@
 
 (deftest ^:live get-properties
   (is (= 200 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "24700007"})))))
-  (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "123"}))))))
+  (is (= 404 (:status (response-for *connector* :get (*url-for* ::server/get-concept-properties :path-params {:concept-id "123"})))))
+  (testing "terms are in the language requested"
+    (is (= ["Appendectomy"]
+           (get-in (charred/read-json (:body (response-for *connector* :get "/v1/snomed/concepts/1299000/properties?format=syn"
+                                                           :headers {"accept-language" "en-US"})))
+                   ["0" "Is a"])))))
 
 (deftest ^:live get-map-from
   (testing "a URL-encoded code is decoded"
