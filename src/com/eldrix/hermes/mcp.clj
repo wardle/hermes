@@ -606,7 +606,7 @@ Refinements follow a colon (:) and constrain defining relationships.
 ## Not supported
 These are valid ECL but are rejected with an error:
 - Language filter ({{ language = en }}): use a dialect filter
-- Description filters on moduleId, effectiveTime or id, and dialect != ...
+- Description filter on effectiveTime
 - Concept filters other than active (definitionStatus, moduleId, effectiveTime)
 - Reference set field selection (^ [mapTarget] id): use 'map_to' for the map targets of a concept
 - Reverse flag with cardinality, within { }, or with a wildcard attribute name
