@@ -19,6 +19,7 @@ This log documents significant changes for each release.
 * Fix ECL member filters with a set of dates, such as `{{ M effectiveTime = ("20020131" "20100401") }}`, which matched nothing. A member now matches if it has any of the dates. An empty date, `effectiveTime = ""`, threw an exception and now matches no members
 * Add ECL description filters for module, `{{ D moduleId = 900000000000207008 }}`, and description id, `{{ D id = 670169018 }}`, and support `!=` in dialect filters, such as `{{ D dialect != en-us }}`
 * Fix ECL dialect filters with more than one acceptability, such as `{{ D dialect = en-us (prefer accept) }}`, which used only the first. A description now matches if it has any of them
+* Fix ECL dialect sets, such as `{{ D dialect = (en-gb en-us) }}`, which also matched the dialects of any filter later in the expression. A set with an acceptability for one dialect and another for the whole filter, `dialect = (en-us en-gb (accept)) (prefer)`, threw an exception and is now accepted
 
 ## [1.4.1713] - 2026-12-22
 
