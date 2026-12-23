@@ -345,12 +345,10 @@
    ;; concept filter: effectiveTime (from snomed.org/ecl section 6.9)
    {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime >= \"20190731\" }}" :error :not-supported}
    {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime <= \"20190731\" }}" :error :not-supported}
-   ;; description filter: moduleId (from snomed.org/ecl section 6.8)
-   {:ecl "< 195967001 |Asthma| {{ D moduleId = 900000000000207008 |SNOMED CT core module| }}" :error :not-supported}
    ;; description filter: effectiveTime (from snomed.org/ecl section 6.8)
    {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime >= \"20190731\" }}" :error :not-supported}
-   ;; description filter: id (official example 8.5.1)
-   {:ecl "< 131148009 |Bleeding| {{ D id = 670169018 }}" :error :not-supported}
+   ;; description filter: id must be a description identifier
+   {:ecl "< 131148009 |Bleeding| {{ D id = 24700007 }}" :error :invalid-code}
    ;; language filters (official examples 8.2.1 and 8.2.2)
    {:ecl "< 64572001 |Disease| {{ term = \"hjärt\", language = sv }}" :error :not-supported}
    {:ecl "< 64572001 |Disease| {{ term = \"hjärt\", language = sv }} {{ term = \"heart\", language = en }}" :error :not-supported}
@@ -921,6 +919,32 @@
     (let [with-history (hermes/ecl->concept-ids *svc* "<< 24700007 {{ +HISTORY }}")]
       (is (some #(not (:active (hermes/concept *svc* %))) with-history) "precondition: the history supplement adds inactive concepts")
       (is (= with-history (hermes/ecl->concept-ids *svc* "(<< 24700007 {{ +HISTORY }}) {{ C active = * }}"))))))
+
+(deftest ^:live test-description-filters
+  (doseq [[ecl expected]
+          [;; moduleId: every description of 24700007 is in the core module
+           ["24700007 {{ D moduleId = 900000000000207008 }}" #{24700007}]
+           ["24700007 {{ D moduleId = (900000000000012004 900000000000207008) }}" #{24700007}]
+           ["24700007 {{ D moduleId = 900000000000012004 }}" #{}]
+           ["24700007 {{ D moduleId != 900000000000207008 }}" #{}]
+           ["24700007 {{ D moduleId != 900000000000012004 }}" #{24700007}]
+           ;; id (first is an official example)
+           ["< 131148009 |Bleeding| {{ D id = 670169018 }}" #{277165004}]
+           ["* {{ D id = (670169018 41398015) }}" #{277165004 24700007}]
+           ["24700007 {{ D term = \"disseminated\", id != 1223979019 }}" #{24700007}]
+           ["24700007 {{ D term = \"disseminated\", id != (1223979019 1223981017) }}" #{}]
+           ;; id of an inactive description
+           ["24700007 {{ D id = 41399011 }}" #{}]
+           ["24700007 {{ D id = 41399011, active = 0 }}" #{24700007}]
+           ;; dialect != : "Disseminated sclerosis" is acceptable, not preferred, in en-us
+           ["24700007 {{ D dialect != en-us }}" #{}]
+           ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer) }}" #{24700007}]
+           ["24700007 {{ D term = \"disseminated\", dialect != en-us (accept) }}" #{}]
+           ["24700007 {{ D term = \"disseminated\", dialectId != (900000000000509007 (prefer) 900000000000508004 (accept)) }}" #{}]
+           ["24700007 {{ D term = \"disseminated\", dialectId != 900000000000509007 (prefer) }}" #{24700007}]
+           ["19242006 {{ D term = \"oedema\", dialectId != 900000000000509007 }}" #{19242006}]
+           ["19242006 {{ D term = \"oedema\", dialectId != (900000000000509007 900000000000508004) }}" #{}]]]
+    (is (= expected (hermes/ecl->concept-ids *svc* ecl)) ecl)))
 
 (deftest ^{:live true :uk true} test-dialect-filter
   ;; Use clinical findings as a base: the UK edition ships concepts that have

@@ -573,6 +573,11 @@ items."
   [^Collection description-ids]
   (LongPoint/newSetQuery "description-id" description-ids))
 
+(defn q-description-moduleAny
+  "Returns a query for descriptions in any of the given modules."
+  [^Collection module-ids]
+  (LongPoint/newSetQuery "module-id" module-ids))
+
 (defn q-descendantOf
   "Returns a query that matches descendants of the specified concept."
   [concept-id]

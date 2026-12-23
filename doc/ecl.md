@@ -78,11 +78,11 @@ for complete status.
 | Refset field selection (`^ [field]`) | Extended | No |
 | Description term filter | Extended | Yes |
 | Description type filter | Extended | Yes |
-| Description dialect filter (`=` only) | Extended | Yes |
+| Description dialect filter | Extended | Yes |
 | Description active filter | Extended | Yes |
-| Description module filter | Extended | Planned |
+| Description module filter | Extended | Yes |
 | Description effectiveTime filter | Extended | No |
-| Description ID filter | Extended | Planned |
+| Description ID filter | Extended | Yes |
 | Description language filter | Extended | No |
 | Concept definition status filter | Extended | No |
 | Concept module filter | Extended | No |
@@ -199,8 +199,11 @@ Supported description filters:
   (`dialectId = 999001261000000100`), including dialect sets 
   (`dialect = (en-gb en-us)`). Acceptability can be given for the whole 
   filter (`dialect = en-gb (prefer)`) or for each dialect in a set 
-  (`dialect = (en-gb (prefer) en-us (accept))`). Only the `=` operator is 
-  supported; `!=` is not yet implemented
+  (`dialect = (en-gb (prefer) en-us (accept))`). `!=` matches descriptions 
+  that are in none of the dialects
+- **Module filter**: `moduleId = 900000000000207008`, with `=` and `!=`
+- **ID filter**: `id = 670169018` or `id = (670169018 41398015)`, with `=` and 
+  `!=`
 - **Active filter**: `active = true` / `active = 1`, or `active = *` for 
   active and inactive descriptions
 
@@ -250,9 +253,6 @@ Features that will be implemented:
 | `[0..0]` with `!=` outside a group | Universal quantification. Requires care to implement correctly. Supported within a group. |
 | Reverse flag within a group | `{ R 127489000 = < 27658006 }`. |
 | Reverse flag with a wildcard attribute name | `R * = 776168003`. |
-| Dialect filter `!=` | Dialect filters currently only support the `=` operator. |
-| Description module filter | The index already stores `module-id`; only evaluator wiring is needed. |
-| Description ID filter | The index already stores `description-id` with query helpers in place. |
 
 ## Not currently supported
 

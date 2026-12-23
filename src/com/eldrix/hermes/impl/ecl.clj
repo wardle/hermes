@@ -455,6 +455,19 @@
              (and is-odd? acceptability)                   ;; if it's an acceptability and we're ready, add it.
              (conj results acceptability))))))))
 
+(defn q-dialects
+  "Returns a query for descriptions in any of the language reference sets if
+  `op` is \"=\", or in none of them if \"!=\". `refset-id->accept` is a map of
+  reference set id to acceptability, which is nil if either will do."
+  [op refset-id->accept]
+  (let [q (search/q-or (map (fn [[refset-id accept]]
+                              (if accept
+                                (search/q-acceptability accept refset-id)
+                                (search/q-description-memberOf refset-id))) refset-id->accept))]
+    (case op
+      "=" q
+      "!=" (search/q-not (search/q-match-all) q))))
+
 (defn parse-dialect-id-filter
   "dialectIdFilter = dialectId ws booleanComparisonOperator ws (subExpressionConstraint / dialectIdSet)"
   [ctx acceptability-set loc]
@@ -462,18 +475,9 @@
         refset-ids (or (when-let [subexp (zx/xml1-> loc :subExpressionConstraint #(parse-subexpression-constraint ctx %))]
                          (interleave (realise-concept-ids ctx subexp) (repeat acceptability-set)))
                        (zx/xml-> loc :dialectIdSet #(parse-dialect-set acceptability-set %)))]
-    (cond
-      (and (= "=" boolean-comparison-operator) (seq refset-ids))
-      (let [m (apply hash-map refset-ids)]
-        (search/q-or (map (fn [[refset-id accept]]
-                            (if accept
-                              (search/q-acceptability accept refset-id)
-                              (search/q-description-memberOf refset-id))) m)))
-
-      (empty? refset-ids)                                   ;; if we did not realise any concepts from the subexpression
-      (throw (ex-info (str "dialect ids not found:" (zx/xml1-> loc :subExpressionConstraint zx/text)) {:error :not-found, :s (zx/text loc)}))
-      :else
-      (throw (ex-info "unimplemented dialect alias filter" {:error :not-supported, :s (zx/text loc), :op boolean-comparison-operator, :refset-ids refset-ids})))))
+    (when (empty? refset-ids)                               ;; if we did not realise any concepts from the subexpression
+      (throw (ex-info (str "dialect ids not found:" (zx/xml1-> loc :subExpressionConstraint zx/text)) {:error :not-found, :s (zx/text loc)})))
+    (q-dialects boolean-comparison-operator (apply hash-map refset-ids))))
 
 (defn parse-dialect-alias-filter
   "dialectAliasFilter = dialect ws booleanComparisonOperator ws (dialectAlias / dialectAliasSet)"
@@ -482,26 +486,12 @@
         d-alias-text (zx/xml1-> loc :dialectAlias zx/text)
         dialect-alias (lang/dialect->refset-id d-alias-text)
         dialect-aliases (zx/xml-> loc :dialectAliasSet #(parse-dialect-set acceptability-set %))]
-    (cond
-      (and d-alias-text (nil? dialect-alias))
+    (when (and d-alias-text (nil? dialect-alias))
       (throw (ex-info (str "unknown dialect: '" d-alias-text "'")
-                      {:error :not-found, :s (zx/text loc)}))
-
-      (and (= "=" op) acceptability-set dialect-alias)
-      (search/q-acceptability acceptability-set dialect-alias)
-
-      (and (= "=" op) dialect-alias)
-      (search/q-description-memberOf dialect-alias)
-
-      (and (= "=" op) (seq dialect-aliases))
-      (let [m (apply hash-map dialect-aliases)]
-        (search/q-or (map (fn [[refset-id accept]]
-                            (if accept
-                              (search/q-acceptability accept refset-id)
-                              (search/q-description-memberOf refset-id))) m)))
-
-      :else
-      (throw (ex-info "unimplemented dialect alias filter" {:error :not-supported, :s (zx/text loc)})))))
+                      {:error :not-found, :s (zx/text loc)})))
+    (q-dialects op (if dialect-alias
+                     {dialect-alias acceptability-set}
+                     (apply hash-map dialect-aliases)))))
 
 (defn parse-dialect-filter
   "dialectFilter = (dialectIdFilter / dialectAliasFilter) [ ws acceptabilitySet ]"
@@ -537,15 +527,51 @@
       :none (search/q-match-none)
       (search/q-description-active active))))
 
+(defn parse-module-ids
+  "Returns the module ids in a module filter.
+  moduleFilter = moduleIdKeyword ws booleanComparisonOperator ws (subExpressionConstraint / eclConceptReferenceSet)"
+  [ctx loc]
+  (or (seq (zx/xml1-> loc :subExpressionConstraint
+                      #(parse-subexpression-constraint ctx %)
+                      #(realise-concept-ids ctx %)))
+      (zx/xml-> loc :eclConceptReferenceSet :eclConceptReference :conceptId parse-conceptId)))
+
+(defn parse-description-module-filter
+  "moduleFilter = moduleIdKeyword ws booleanComparisonOperator ws (subExpressionConstraint / eclConceptReferenceSet)"
+  [ctx loc]
+  (let [q (search/q-description-moduleAny (parse-module-ids ctx loc))]
+    (case (zx/xml1-> loc :booleanComparisonOperator zx/text)
+      "=" q
+      "!=" (search/q-not (search/q-match-all) q))))
+
+(defn parse-descriptionId [loc]
+  (let [id (zx/xml1-> loc :sctId parse-sctId)]
+    (if (and (verhoeff/valid? id) (= :info.snomed/Description (snomed/identifier->type id)))
+      id
+      (throw (ex-info (str "invalid description identifier: " id)
+                      {:error :invalid-code, :s (str id)})))))
+
+(defn parse-description-id-filter
+  "descriptionIdFilter = descriptionIdKeyword ws idComparisonOperator ws (descriptionId / descriptionIdSet)
+  descriptionIdSet = \"(\" ws descriptionId *(mws descriptionId) ws \")\""
+  [loc]
+  (let [q (search/q-description-ids (or (seq (zx/xml-> loc :descriptionId parse-descriptionId))
+                                        (zx/xml-> loc :descriptionIdSet :descriptionId parse-descriptionId)))]
+    (case (zx/xml1-> loc :idComparisonOperator zx/text)
+      "=" q
+      "!=" (search/q-not (search/q-match-all) q))))
+
 (defn parse-description-filter
-  "2.0: descriptionFilter = termFilter / languageFilter / typeFilter / dialectFilter / moduleFilter / effectiveTimeFilter / activeFilter\n
+  "2.0: descriptionFilter = termFilter / languageFilter / typeFilter / dialectFilter / moduleFilter / effectiveTimeFilter / activeFilter / descriptionIdFilter\n
   1.5: filter = termFilter / languageFilter / typeFilter / dialectFilter"
   [ctx base-query loc]
   (or (zx/xml1-> loc :termFilter #(parse-term-filter ctx base-query %))
       (zx/xml1-> loc :languageFilter parse-language-filter)
       (zx/xml1-> loc :typeFilter #(parse-type-filter ctx %))
       (zx/xml1-> loc :dialectFilter #(parse-dialect-filter ctx %))
+      (zx/xml1-> loc :moduleFilter #(parse-description-module-filter ctx %))
       (zx/xml1-> loc :activeFilter parse-description-active-filter)
+      (zx/xml1-> loc :descriptionIdFilter parse-description-id-filter)
       (throw (ex-info "Unsupported description filter" {:error :not-supported, :s (zx/text loc)}))))
 
 (defn parse-description-filter-constraint
@@ -1628,14 +1654,10 @@
 (defn parse-member-filter--module-filter
   "moduleFilter = moduleIdKeyword ws booleanComparisonOperator ws (subExpressionConstraint / eclConceptReferenceSet)"
   [ctx refset-query loc]
-  (let [concept-ids (or (seq (zx/xml1-> loc :subExpressionConstraint
-                                        #(parse-subexpression-constraint ctx %)
-                                        #(realise-concept-ids ctx %)))
-                        (zx/xml-> loc :eclConceptReferenceSet :eclConceptReference :conceptId parse-conceptId))
-        op (zx/xml1-> loc :booleanComparisonOperator zx/text)]
-    (case op
-      "=" (members/q-and [refset-query (members/q-module-ids concept-ids)])
-      "!=" (members/q-not refset-query (members/q-module-ids concept-ids)))))
+  (let [q (members/q-module-ids (parse-module-ids ctx loc))]
+    (case (zx/xml1-> loc :booleanComparisonOperator zx/text)
+      "=" (members/q-and [refset-query q])
+      "!=" (members/q-not refset-query q))))
 
 (defn parse-member-filter
   "memberFilter = memberFieldFilter / moduleFilter / effectiveTimeFilter / activeFilter"
