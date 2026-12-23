@@ -70,7 +70,7 @@
    "fr-fr" [722131000]                                      ;; |French language reference set|
    "fr-be" [21000172104]                                    ;; |Belgian French language reference set|
    "fr-ca" [20581000087109]                                 ;; |Canada French language reference set|
-   "ja-ja" [722129009]                                      ;; | Japanese language reference set|
+   "ja-jp" [722129009]                                      ;; | Japanese language reference set|
    "mi"    [291000210106]
    "nl-be" [31000172101]                                    ;; |Belgian Dutch language reference set|
    "nl-nl" [31000146106]                                    ;; |Netherlands Dutch language reference set|
