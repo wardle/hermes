@@ -8,6 +8,7 @@ This log documents significant changes for each release.
 * Fix `/v1/snomed/crossmap/:refset-id/:code` not finding codes that need URL encoding, such as `#NC`
 * Accept more than one `dialectId` on `/v1/snomed/expand`, in order of preference. A `dialectId` that is not a number was ignored, so terms were returned in another language or dialect; it is now a 400
 * Reject both `constraint` and `ecl` on `/v1/snomed/search` with a 400. They are synonyms, and `constraint` was ignored if both were given
+* Fix fallback to the default locale, which was used only if none of the languages requested was installed. It is now used for each concept without a preferred term in those languages. On a UK database, `Accept-Language: en-US` gave a 404 for the preferred description of a UK-only concept, no preferred term in search results, and left the concept out of `/v1/snomed/expand` with `preferred`. `match-locale` with `fallback?` now returns the default reference sets after those matched
 
 ## [1.4.1713] - 2026-12-22
 
