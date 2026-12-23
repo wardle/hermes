@@ -192,6 +192,10 @@
       (let [en-GB-description-ids (set (map :referencedComponentId en-GB))
             en-US-description-ids (set (map :referencedComponentId en-US))]
         (is (= en-GB-refset (hermes/concept svc 999001261000000100)))
+        (is (= [900000000000509007] (hermes/match-locale svc "en-US"))
+            "Without fallback, only the locales requested are matched")
+        (is (= [900000000000509007 999001261000000100] (hermes/match-locale svc "en-US" true))
+            "With fallback, the default locale follows the locales requested")
         (run! #(is (contains? en-GB-description-ids (:id (hermes/preferred-synonym svc (:id %) "en-GB")))) concepts)
         (run! #(is (contains? en-US-description-ids (:id (hermes/preferred-synonym svc (:id %) "en-US")))) concepts)))))
 

@@ -200,30 +200,19 @@
   (str/join "," (available-locales store)))
 
 (defn- do-match
-  "Performs a locale match given the installed locales, a language priority
-  list and a fallback priority list. Returns a list of reference set ids.
+  "Performs a locale match given the installed locales and a language priority
+  list. Returns a sequence of reference set ids, or nil if there is no match.
   Parameters:
   - available : a map of installed reference sets. See `locale->installed-reference-set-ids`
-  - fallback-priority-list : priority list in case none in chosen list available
-  - language-priority-list : an 'Accept-Language' string (e.g. \"en-GB,en\")
-  - fallback? : if a match cannot be found, should fallback to fallback list?
-
-  By default, there is no fallback."
-  ([available language-priority-list]
-   (if-let [specific-refset-id (parse-accept-language-refset-id language-priority-list)]
-     (let [installed-refsets (-> available vals flatten set)]
-       (filter installed-refsets [specific-refset-id]))
-     (let [locales (keys available)                         ;; installed locales
-           priority-list (try (Locale$LanguageRange/parse language-priority-list) (catch Exception _ []))
-           filtered (Locale/filter priority-list (or locales '()))]
-       (mapcat #(get available %) filtered))))
-  ([available fallback-priority-list language-priority-list]
-   (do-match available fallback-priority-list language-priority-list false))
-  ([available fallback-priority-list language-priority-list fallback?]
-   (if-let [result (seq (do-match available language-priority-list))]
-     result
-     (when (and fallback? fallback-priority-list)
-       (do-match available fallback-priority-list)))))
+  - language-priority-list : an 'Accept-Language' string (e.g. \"en-GB,en\")"
+  [available language-priority-list]
+  (if-let [specific-refset-id (parse-accept-language-refset-id language-priority-list)]
+    (let [installed-refsets (-> available vals flatten set)]
+      (seq (filter installed-refsets [specific-refset-id])))
+    (let [locales (keys available)                          ;; installed locales
+          priority-list (try (Locale$LanguageRange/parse language-priority-list) (catch Exception _ []))
+          filtered (Locale/filter priority-list (or locales '()))]
+      (seq (mapcat #(get available %) filtered)))))
 
 (defn make-match-fn
   "Generate a locale matching function to return the best reference sets to use
@@ -242,8 +231,8 @@
   be a single string containing a list of comma-separated language ranges
   or a list of language ranges in the form of the \"Accept-Language \" header
   defined in RFC 2616. By default, does not fallback to database default.
-  - [priority-list fallback?] - as above, but if the preferences in the priority
-  list cannot be met, should the database default fallback be used?
+  - [priority-list fallback?] - as above, but if `fallback?` is true, those for
+  the database default locale follow any that are matched.
 
   This closes over the installed reference sets at the time of function
   generation and so does not take into account changes made since
@@ -254,7 +243,7 @@
   ([st fallback-priority-list]
    (let [available (locale->installed-reference-set-ids st)
          fallback (or fallback-priority-list (default-fallback-locale st))
-         fallback-refset-ids (do-match available nil fallback)]
+         fallback-refset-ids (do-match available fallback)]
      (when (empty? fallback-refset-ids)
        (let [installed (store/installed-language-reference-sets st)
              err {:requested    fallback-priority-list      ;; what was requested
@@ -268,11 +257,12 @@
        ([]
         fallback-refset-ids)
        ([language-priority-list]
-        (do-match available fallback language-priority-list false))
+        (do-match available language-priority-list))
        ([language-priority-list fallback?]
-        (if (and (str/blank? language-priority-list) fallback?)
-          fallback-refset-ids
-          (do-match available fallback language-priority-list fallback?)))))))
+        (let [refset-ids (do-match available language-priority-list)]
+          (if fallback?
+            (distinct (concat refset-ids fallback-refset-ids))
+            refset-ids)))))))
 ;;(memoize (partial do-match (installed-language-reference-sets store) fallback-priority-list))))
 
 (defn match

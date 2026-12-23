@@ -13,7 +13,7 @@ Options:
 | `--port` | 8080 | Port number |
 | `--bind-address` | — | Bind address (use `0.0.0.0` for containers) |
 | `--allowed-origins` | — | CORS policy: `"*"` or comma-delimited hostnames |
-| `--locale` | auto | Default locale (e.g. `en-GB`). Auto-detected from installed language reference sets. |
+| `--locale` | auto | Default locale, or a list in order of preference (e.g. `en-US,en-GB`). Auto-detected from installed language reference sets. See [choosing a default](installation.md#localisation) |
 
 Data is returned as JSON by default. Request EDN by setting `Accept: application/edn`.
 Locale-aware endpoints respect the `Accept-Language` header.
@@ -373,8 +373,9 @@ Parameters:
 `dialectId` and `Accept-Language` apply only with `preferred`. Without it, every 
 synonym is returned, and `preferredTerm` is in the server's default locale.
 
-With `preferred`, a concept that has no preferred term in any of the language 
-reference sets is left out. UK terms are split between a clinical 
+With `Accept-Language`, a concept that has no preferred term in the languages 
+requested has that of the server's default locale. With `dialectId`, it is left 
+out. UK terms are split between a clinical 
 (`999001261000000100`) and a pharmacy (`999000691000001104`) reference set, so 
 give both, or use `Accept-Language: en-GB`, which includes both.
 

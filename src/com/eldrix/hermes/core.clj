@@ -505,10 +505,11 @@
   comma-separated language ranges or a list of language ranges in the form of
   the \"Accept-Language \" header defined in RFC3066.
 
-  If the installed language reference sets are not matched by any of the
-  languages in the list, and `fallback?` is true, then the database default
-  locale will be used. With no fallback, no reference set identifiers will be
-  returned, which may mean that locale-specific functions may return nil."
+  If `fallback?` is true, the reference sets for the database default locale
+  follow those matched, so that the default is used for any concept without a
+  preferred term in the languages requested. With no fallback, only those
+  matched are returned, or nil if there are none, which may mean that
+  locale-specific functions may return nil."
   ([^Svc svc]
    ((.-localeMatchFn svc) nil true))
   ([^Svc svc language-range]
@@ -877,8 +878,8 @@
   |  |      or a list of language ranges in the form of the \"Accept-Language\"
   |  |      header as per RFC3066
   |  |- :fallback? (default true)
-  |  |      Fallback to database default fallback locale if explicit language
-  |  |      preference not available in installed reference sets
+  |  |      Fallback to database default locale for a concept without a
+  |  |      preferred description in the languages of `:accept-language`
   |- concept-ids    : a collection of concept identifiers.
 
   For backwards compatibility, `:language-range` can be used instead of

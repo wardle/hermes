@@ -185,6 +185,13 @@ their meaning is not affected by locale.
 At runtime, clients specify their locale preference via the `Accept-Language`
 HTTP header or the `--locale` startup flag sets the default.
 
+Leave `--locale` unset unless you need a different default: Hermes then uses all 
+the languages installed. If you set it, choose a list that covers every concept, 
+as the default supplies the term when a client's own language has none. For 
+example, on a UK database `--locale en-US` leaves over half of concepts without 
+a term, while `--locale en-US,en-GB` prefers US terms and uses UK terms for the 
+rest.
+
 ## Platform support
 
 **Apple Silicon:** Works out of the box — native binaries are included.
