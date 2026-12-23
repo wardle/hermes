@@ -418,7 +418,7 @@
   ;; needed.
   (loop [tag (zip/down loc)
          results []]
-    (if (zip/end? tag)
+    (if (nil? tag)
       (let [c (count results)]
         (cond (zero? c) nil
               (even? c) results
@@ -428,7 +428,7 @@
             concept-id (zx/xml1-> tag :eclConceptReference :conceptId parse-conceptId)
             acceptability (seq (zx/xml-> tag :acceptabilitySet parse-acceptability-set->kws))]
         (recur
-         (zip/next tag)
+         (zip/right tag)
          (let [c (count results), is-even? (even? c), is-odd? (not is-even?)]
            (cond
              (and (nil? d-alias) (nil? concept-id) (nil? acceptability)) ;; keep on looping if its some other tag

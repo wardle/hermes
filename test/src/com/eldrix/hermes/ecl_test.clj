@@ -949,7 +949,9 @@
            ["24700007 {{ D term = \"disseminated\", dialectId != (900000000000509007 (prefer) 900000000000508004 (accept)) }}" #{}]
            ["24700007 {{ D term = \"disseminated\", dialectId != 900000000000509007 (prefer) }}" #{24700007}]
            ["19242006 {{ D term = \"oedema\", dialectId != 900000000000509007 }}" #{19242006}]
-           ["19242006 {{ D term = \"oedema\", dialectId != (900000000000509007 900000000000508004) }}" #{}]]]
+           ["19242006 {{ D term = \"oedema\", dialectId != (900000000000509007 900000000000508004) }}" #{}]
+           ;; a dialect set does not take the dialects of a later filter
+           ["19242006 {{ D term = \"oedema\", dialect = (en-us) }} {{ D dialect = en-gb }}" #{}]]]
     (is (= expected (hermes/ecl->concept-ids *svc* ecl)) ecl)))
 
 (deftest ^{:live true :uk true} test-dialect-filter
