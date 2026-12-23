@@ -84,13 +84,10 @@
           (hermes/pprint-properties svc props {:value-fmt :str-id-syn})
           props)))))
 
-(defn- tool-expand-ecl [svc {:keys [ecl max_hits include_historic accept_language]}]
-  (if include_historic
-    (let [results (hermes/expand-ecl-historic svc ecl)]
-      (if max_hits (vec (take max_hits results)) (vec results)))
-    (let [lang    (hermes/match-locale svc accept_language true)
-          results (hermes/expand-ecl* svc ecl lang)]
-      (if max_hits (vec (take max_hits results)) (vec results)))))
+(defn- tool-expand-ecl [svc {:keys [ecl max_hits accept_language]}]
+  (let [lang    (hermes/match-locale svc accept_language true)
+        results (hermes/expand-ecl* svc ecl lang)]
+    (if max_hits (vec (take max_hits results)) (vec results))))
 
 (defn- tool-transitive-synonyms [svc {:keys [concept_id ecl]}]
   (cond
@@ -265,12 +262,11 @@
                   :required   ["concept_id"]}
     :handler     tool-properties}
    {:name        "expand_ecl"
-    :description "Expand an ECL expression to matching concepts. Supports ECL v2.3 — see resource 'hermes://guides/ecl'."
+    :description "Expand an ECL expression to matching concepts, each with its preferred term. Add {{ + HISTORY }} to include inactive historical concepts. Supports ECL v2.3 — see resource 'hermes://guides/ecl'."
     :inputSchema {:type       "object"
-                  :properties {:ecl              {:type "string" :description "ECL expression to expand"}
-                               :max_hits         {:type "integer" :description "Maximum number of results (unlimited if omitted)"}
-                               :include_historic {:type "boolean" :description "Include inactive historical concepts (default false)"}
-                               :accept_language  accept-language-schema}
+                  :properties {:ecl             {:type "string" :description "ECL expression to expand"}
+                               :max_hits        {:type "integer" :description "Maximum number of results (unlimited if omitted)"}
+                               :accept_language accept-language-schema}
                   :required   ["ecl"]}
     :handler     tool-expand-ecl}
    {:name        "transitive_synonyms"
