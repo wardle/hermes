@@ -922,11 +922,11 @@
 
 (deftest ^:live test-description-filters
   (doseq [[ecl expected]
-          [;; moduleId: every description of 24700007 is in the core module
+          [;; moduleId: description 41398015 of 24700007 is in the core module
            ["24700007 {{ D moduleId = 900000000000207008 }}" #{24700007}]
            ["24700007 {{ D moduleId = (900000000000012004 900000000000207008) }}" #{24700007}]
            ["24700007 {{ D moduleId = 900000000000012004 }}" #{}]
-           ["24700007 {{ D moduleId != 900000000000207008 }}" #{}]
+           ["24700007 {{ D id = 41398015, moduleId != 900000000000207008 }}" #{}]
            ["24700007 {{ D moduleId != 900000000000012004 }}" #{24700007}]
            ;; id (first is an official example)
            ["< 131148009 |Bleeding| {{ D id = 670169018 }}" #{277165004}]
@@ -943,7 +943,7 @@
            ["24700007 {{ D term = \"disseminated\", dialect = en-us (900000000000548007 900000000000549004) }}" #{24700007}]
            ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer accept) }}" #{}]
            ;; dialect !=
-           ["24700007 {{ D dialect != en-us }}" #{}]
+           ["24700007 {{ D id = 41398015, dialect != en-us }}" #{}]
            ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer) }}" #{24700007}]
            ["24700007 {{ D term = \"disseminated\", dialect != en-us (accept) }}" #{}]
            ["24700007 {{ D term = \"disseminated\", dialectId != (900000000000509007 (prefer) 900000000000508004 (accept)) }}" #{}]
