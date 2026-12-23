@@ -13,6 +13,7 @@ This log documents significant changes for each release.
 * Fix `Accept-Language` with a language reference set in a list, such as `en-gb-x-999001261000000100,en-GB`. Either the reference set or the other languages were ignored. Each is now used, in order of preference
 * Fix `ja-JP` not matching the Japanese language reference set, which was listed under the invalid locale `ja-JA`
 * Add the ECL dialect aliases that were missing from those in the specification: `de`, `en-gb-x-drug`, `en-gb-x-ext`, `en-nz-x-pat`, `en-x-gmdn`, `en-x-nhs-clinical`, `en-x-nhs-dmd`, `en-x-nhs-pharmacy`, `es`, `fr` and `ja`. A query using one, such as `{{ dialect = en-x-nhs-clinical }}`, failed with an unknown dialect error
+* Fix `Accept-Language` being ignored if it had an empty element, such as `en-US,,en`
 
 ## [1.4.1713] - 2026-12-22
 
