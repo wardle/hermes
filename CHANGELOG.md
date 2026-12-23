@@ -6,10 +6,12 @@ This log documents significant changes for each release.
 
 * Add `/v1/snomed/crossmap/:refset-id?code=`, which accepts any code, including one that contains a slash, such as `8033/3` in ICD-O. It returns an empty array if nothing maps to the code
 * Fix `/v1/snomed/crossmap/:refset-id/:code` not finding codes that need URL encoding, such as `#NC`
+* Accept more than one `dialectId` on `/v1/snomed/expand`, in order of preference. A `dialectId` that is not a number was ignored, so terms were returned in another language or dialect; it is now a 400
+* Reject both `constraint` and `ecl` on `/v1/snomed/search` with a 400. They are synonyms, and `constraint` was ignored if both were given
 
 ## [1.4.1713] - 2026-12-22
 
-* Support ECL v2.3. Add refsetContainingAny (`^R`), exact strings in attribute refinements, and `active = *` in concept, description and member filters. Evaluate `> *` and `>! *` as every concept with a subtype, and top and bottom of set on a single concept (`!!> 24700007`). Accept the v2.2 `match:` and `wild:` search terms in refinements. Speed up `!!< *`.
+* Support ECL v2.3. Add refsetContainingAny (`^R`), exact strings in attribute refinements, and `active = *` in concept, description and member filters. Evaluate `> *` and `>! *` as every concept with a subtype, and top and bottom of set on a single concept (`!!> 24700007`). Accept the v2.2 `match:` and `wild:` search terms in refinements. Support `!!> *` and `!!< *`, which were rejected as not implemented
 * Fix ECL description filters, which were evaluated per description rather than per concept. Each `{{ }}` filter constraint may now be satisfied by a different description of a concept, as the specification requires. `AND` and `MINUS` act on concepts rather than descriptions. `expand-ecl*`, `expand-ecl` and `search` with a constraint no longer drop concepts whose matching description is not the preferred synonym, which affected the HTTP `/v1/snomed/expand` endpoint and the MCP `expand_ecl` tool. A description filter now matches only active descriptions unless it includes an active filter
 * Fix `OR` between ungrouped attributes in an ECL refinement: `< A : b = c OR d = e` was evaluated as `< A : b = c`
 * Fix ECL attribute cardinality. `[n..m] A = V` counted the distinct values of `A`; it now counts the attributes whose value matches `V`, counting a value once in each relationship group in which it appears. Cardinality on a numeric value (`[0..0] A = #250`) was ignored and is now applied. `[1..*]` on an attribute name that matches several attributes (`[1..*] << A = V`) required every one of them, so usually returned no concepts; it now requires any one
