@@ -173,9 +173,13 @@
    (record->map "info.snomed.Description" (hermes/preferred-synonym svc id (:accept-language (pco/params env)) true))})
 
 (pco/defresolver fully-specified-name
-  [{svc :com.eldrix/hermes} {:info.snomed.Concept/keys [id]}]
+  "Returns a concept's fully specified name.
+  Takes an optional single parameter :accept-language, a BCP 47 language
+  preference string."
+  [{svc :com.eldrix/hermes :as env} {:info.snomed.Concept/keys [id]}]
   {::pco/output [{:info.snomed.Concept/fullySpecifiedName description-properties}]}
-  {:info.snomed.Concept/fullySpecifiedName (record->map "info.snomed.Description" (hermes/fully-specified-name svc id))})
+  {:info.snomed.Concept/fullySpecifiedName
+   (record->map "info.snomed.Description" (hermes/fully-specified-name svc id (:accept-language (pco/params env))))})
 
 (pco/defresolver lowercase-term
   "Returns a lowercase term of a SNOMED CT description according to the rules
