@@ -24,3 +24,8 @@
   (let [all-primary (set (map (comp first val) lang/language-reference-sets))]
     (is (= "en-US" (peek (vec (lang/available-locales* all-primary))))
         "en-US must sort last regardless of map iteration order")))
+
+(deftest test-empty-language-ranges
+  (is (= (lang/parse-language-ranges "en-GB,en;q=0.5")
+         (lang/parse-language-ranges ",en-GB, ,\t,en;q=0.5,"))
+      "Empty elements are ignored"))

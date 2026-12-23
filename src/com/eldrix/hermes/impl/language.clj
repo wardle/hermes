@@ -214,11 +214,13 @@
 
 (defn parse-language-ranges
   "Parse an 'Accept-Language' string into language ranges, highest weight first.
-  Refset identifiers are split into subtags of eight characters, as Java rejects
-  the whole string if any subtag is longer. Returns nil if it cannot be parsed."
+  Java rejects the whole string if it has an empty element, or a subtag longer
+  than eight characters. Empty elements are removed, as RFC 9110 requires, and
+  refset identifiers are split. Returns nil if the string cannot be parsed."
   [s]
-  (try (Locale$LanguageRange/parse
-         (str/replace s #"(?i)(?<=-x-)\d+" #(str/join "-" (re-seq #"\d{1,8}" %))))
+  (try (-> (str/join "," (remove str/blank? (str/split s #"\s*,\s*")))
+           (str/replace #"(?i)(?<=-x-)\d+" #(str/join "-" (re-seq #"\d{1,8}" %)))
+           (Locale$LanguageRange/parse))
        (catch Exception _ nil)))
 
 (defn- do-match
