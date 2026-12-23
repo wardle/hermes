@@ -137,14 +137,16 @@
 ;;;;
 
 (defn parse-accept-language-refset-id
-  "Parse an 'Accept-Language' header specifying a refset identifier.
-  This header should be of the form 'en-x-12345678902'
+  "Parse a language range specifying a refset identifier.
+  This should be of the form 'en-x-12345678902'. The identifier may be split by
+  hyphens, as a BCP 47 subtag is limited to eight characters.
   The prefix should be any [BCP 47 language tag](https://tools.ietf.org/html/bcp47),
   but this information will be ignored in favour of the specified refset
   identifier.
-  Returns the refset specified or nil if the header isn't suitable."
+  Returns the refset specified or nil if the range isn't suitable."
   [s]
-  (let [[_ _ concept-id] (re-matches #"^.+-(x|X)-(\d++)$" (or s ""))]
+  (let [[_ digits] (re-matches #"(?i).+-x-(\d[\d-]*)" (or s ""))
+        concept-id (some-> digits (str/replace "-" ""))]
     (when (and (= :info.snomed/Concept (snomed/identifier->type concept-id))
                (verhoeff/valid? concept-id))
       (Long/parseLong concept-id))))
@@ -199,6 +201,15 @@
   [store]
   (str/join "," (available-locales store)))
 
+(defn parse-language-ranges
+  "Parse an 'Accept-Language' string into language ranges, highest weight first.
+  Refset identifiers are split into subtags of eight characters, as Java rejects
+  the whole string if any subtag is longer. Returns nil if it cannot be parsed."
+  [s]
+  (try (Locale$LanguageRange/parse
+         (str/replace s #"(?i)(?<=-x-)\d+" #(str/join "-" (re-seq #"\d{1,8}" %))))
+       (catch Exception _ nil)))
+
 (defn- do-match
   "Performs a locale match given the installed locales and a language priority
   list. Returns a sequence of reference set ids, or nil if there is no match.
@@ -206,13 +217,15 @@
   - available : a map of installed reference sets. See `locale->installed-reference-set-ids`
   - language-priority-list : an 'Accept-Language' string (e.g. \"en-GB,en\")"
   [available language-priority-list]
-  (if-let [specific-refset-id (parse-accept-language-refset-id language-priority-list)]
-    (let [installed-refsets (-> available vals flatten set)]
-      (seq (filter installed-refsets [specific-refset-id])))
-    (let [locales (keys available)                          ;; installed locales
-          priority-list (try (Locale$LanguageRange/parse language-priority-list) (catch Exception _ []))
-          filtered (Locale/filter priority-list (or locales '()))]
-      (seq (mapcat #(get available %) filtered)))))
+  (let [locales (or (keys available) '())                   ;; installed locales
+        installed (set (mapcat val available))              ;; installed reference sets
+        {excluded true, requested false} (group-by #(zero? (.getWeight ^Locale$LanguageRange %))
+                                                   (parse-language-ranges language-priority-list))
+        match-range (fn [^Locale$LanguageRange lr]
+                      (if-let [refset-id (parse-accept-language-refset-id (.getRange lr))]
+                        (filter installed [refset-id])
+                        (mapcat available (Locale/filter (cons lr excluded) locales))))]
+    (seq (distinct (mapcat match-range requested)))))
 
 (defn make-match-fn
   "Generate a locale matching function to return the best reference sets to use

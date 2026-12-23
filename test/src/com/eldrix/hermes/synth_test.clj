@@ -196,6 +196,10 @@
             "Without fallback, only the locales requested are matched")
         (is (= [900000000000509007 999001261000000100] (hermes/match-locale svc "en-US" true))
             "With fallback, the default locale follows the locales requested")
+        (is (= [900000000000509007 999001261000000100] (hermes/match-locale svc "en-US,en-x-999001261000000100"))
+            "A reference set can be requested in a list")
+        (is (= [999001261000000100 900000000000509007] (hermes/match-locale svc "en-US;q=0.5,en-x-999001261000000100;q=0.9"))
+            "Reference sets are ordered by weight")
         (run! #(is (contains? en-GB-description-ids (:id (hermes/preferred-synonym svc (:id %) "en-GB")))) concepts)
         (run! #(is (contains? en-US-description-ids (:id (hermes/preferred-synonym svc (:id %) "en-US")))) concepts)))))
 
