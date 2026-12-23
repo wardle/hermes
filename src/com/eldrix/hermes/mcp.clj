@@ -438,7 +438,8 @@
 (def ^:private ecl-guide
   "# ECL Quick Reference — SNOMED CT Expression Constraint Language
 
-Hermes supports ECL through v2.3 (March 2026). All keywords are case-insensitive.
+Hermes supports most of ECL v2.3 (March 2026). Everything shown here is supported;
+see 'Not supported' at the end for what is rejected. All keywords are case-insensitive.
 
 ## 1. Hierarchy Operators
   <id         Descendants (excluding self)
@@ -461,10 +462,9 @@ Hermes supports ECL through v2.3 (March 2026). All keywords are case-insensitive
 ## 3. Member Of (Reference Sets)
   ^refset_id                     Members of a reference set
   ^(refset_id1 OR refset_id2)   Members of multiple reference sets
-  ^<<refset_id                  Members of refset or its descendant refsets
+  ^(<<refset_id)                Members of refset or its descendant refsets
   ^R concept_id                  Reference sets with the concept as an active member
   ^*                            Member of any reference set
-  ^[referencedComponentId] id   Return specific field(s) from refset rows
 
 ## 4. Attribute Refinement
 Refinements follow a colon (:) and constrain defining relationships.
@@ -480,6 +480,8 @@ Refinements follow a colon (:) and constrain defining relationships.
 
   Disjunction uses OR:
   <<404684003: 116676008 = <<55641003 OR 42752001 = <<22298006
+
+  Use brackets when mixing AND (or a comma) with OR. Without them it is a syntax error.
 
   Constraint operators on attribute names:
   <<404684003: <<47429007 |Associated with| = <<267038008 |Edema|
@@ -516,8 +518,8 @@ Refinements follow a colon (:) and constrain defining relationships.
 
 ## 8. Reverse Flag
   R reverses attribute traversal — 'what concepts point to this one?'
-  <105590001: [3..3] R 127489000 = *
-  → Substances that are the active ingredient of exactly 3 products
+  <105590001: R 127489000 = *
+  → Substances that are the active ingredient of a product
 
 ## 9. Dot Notation (Attribute Value Navigation)
   Retrieves target values of an attribute for a set of concepts.
@@ -537,19 +539,13 @@ Refinements follow a colon (:) and constrain defining relationships.
   {{ term = (\"heart\" \"cardiac\") }}                  Term set (OR logic)
   {{ term != \"fracture\" }}                          Exclude matching terms
   {{ type = syn }}                                  Has a synonym (also: fsn, def)
-  {{ language = en }}                               Language filter
   {{ dialect = en-us }}                             Dialect filter
   {{ dialect = en-us (prefer) }}                    Has a term preferred in en-us
   {{ dialect = (en-gb (prefer) en-us (accept)) }}   Multiple dialects
   {{ D active = 1 }}                                Has an active description
-  {{ D moduleId = 731000124108 }}                   By module
-  {{ D effectiveTime >= \"20210131\" }}                By effective time
 
 ### Concept Filters {{ C ... }}
-  {{ C definitionStatus = defined }}    Fully defined concepts only (also: primitive)
-  {{ C moduleId = 900000000000207008 }} By module
-  {{ C effectiveTime >= \"20210131\" }}   By effective time
-  {{ C active = 1 }}                    Active concepts only
+  {{ C active = 1 }}                    Active concepts only (also: 0, or * for either)
 
 ### Member Filters {{ M ... }} (with ^ memberOf)
   ^ 447562003 {{ M mapTarget = wild:\"J45*\" }}              ICD-10 codes starting J45
@@ -593,9 +589,6 @@ Refinements follow a colon (:) and constrain defining relationships.
 ### Clinical findings with a specific morphology at a specific site
   <<404684003: { 363698007 = <<[body_site], 116676008 = <<[morphology] }
 
-### Primitive concepts in a hierarchy (candidates for further modelling)
-  <404684003 {{ C definitionStatus = primitive }}
-
 ### Concepts with preferred terms matching a word in a specific dialect
   <<404684003 {{ term = \"heart\", dialect = en-us (prefer) }}
 
@@ -613,7 +606,16 @@ Refinements follow a colon (:) and constrain defining relationships.
 - Use 'expand_ecl' with 'max_hits' to preview large result sets
 - Use 'valid_ecl' to check syntax when building ECL for storage or sharing without expanding
 - Use 'intersect_ecl' to test whether specific concepts match an expression
-- Alternate identifiers (e.g. LOINC#\"code\") are NOT supported")
+
+## Not supported
+These are valid ECL but are rejected with an error:
+- Language filter ({{ language = en }}): use a dialect filter
+- Description filters on moduleId, effectiveTime or id, and dialect != ...
+- Concept filters other than active (definitionStatus, moduleId, effectiveTime)
+- Reference set field selection (^ [mapTarget] id): use 'map_to' for the map targets of a concept
+- Reverse flag with cardinality, within { }, or with a wildcard attribute name
+- [0..0] with != outside { }
+- Alternate identifiers (e.g. LOINC codes)")
 
 (def ^:private concept-model-guide
   "# SNOMED CT Concept Model — Quick Reference
