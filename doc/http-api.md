@@ -333,8 +333,16 @@ Parameters:
 |---|---|
 | `ecl` | ECL expression (required) |
 | `preferred` | Include preferred term for each concept |
-| `dialectId` | Language reference set SCTID for preferred terms (overrides `Accept-Language`) |
+| `dialectId` | Language reference set SCTID for preferred terms (overrides `Accept-Language`). Repeat for several, in order of preference |
 | `includeHistoric` | Expand to include historical associations |
+
+`dialectId` and `Accept-Language` apply only with `preferred`. Without it, every 
+synonym is returned, and `preferredTerm` is in the server's default locale.
+
+With `preferred`, a concept that has no preferred term in any of the language 
+reference sets is left out. UK terms are split between a clinical 
+(`999001261000000100`) and a pharmacy (`999000691000001104`) reference set, so 
+give both, or use `Accept-Language: en-GB`, which includes both.
 
 ### History supplements
 

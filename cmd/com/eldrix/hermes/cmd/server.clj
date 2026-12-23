@@ -322,7 +322,7 @@
        (let [params (get-in ctx [:request :params])
              ecl (get-param params :ecl)
              preferred? (parse-flag (get-param params :preferred))
-             dialect-id (some-> (get-param params :dialectId) parse-long vector)
+             dialect-ids (mapv Long/parseLong (get-params params :dialectId))
              include-historic? (or (parse-flag (get-param params :includeHistoric))
                                    (parse-flag (get-param params :include-historic)))] ; avoid breaking change - support legacy parameter
          (cond
@@ -333,7 +333,7 @@
            include-historic?
            (assoc ctx :result (hermes/expand-ecl-historic svc ecl))
            preferred?
-           (let [refset-ids (or dialect-id (hermes/match-locale svc (get-in ctx [:request :headers "accept-language"]) true))]
+           (let [refset-ids (or (seq dialect-ids) (hermes/match-locale svc (get-in ctx [:request :headers "accept-language"]) true))]
              (assoc ctx :result (hermes/expand-ecl* svc ecl refset-ids)))
            :else
            (assoc ctx :result (hermes/expand-ecl svc ecl)))))}))

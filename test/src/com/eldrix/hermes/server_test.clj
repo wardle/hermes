@@ -130,6 +130,18 @@
     (testing "invalid concept ID (bad check digit) returns 400"
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700001"))))))))
 
+(deftest ^:live get-expand-dialect
+  (let [url (str (*url-for* ::server/get-expand) "?ecl=80146002&preferred=true")
+        terms (fn [query] (map #(get % "term") (charred/read-json (:body (response-for *connector* :get (str url query))))))]
+    (testing "one dialect"
+      (is (= ["Appendicectomy"] (terms "&dialectId=900000000000508004")))
+      (is (= ["Appendectomy"] (terms "&dialectId=900000000000509007"))))
+    (testing "several dialects, in order of preference"
+      (is (= ["Appendicectomy"] (terms "&dialectId=900000000000508004&dialectId=900000000000509007")))
+      (is (= ["Appendectomy"] (terms "&dialectId=900000000000509007&dialectId=900000000000508004"))))
+    (testing "invalid dialect"
+      (is (= 400 (:status (response-for *connector* :get (str url "&dialectId=abc"))))))))
+
 (deftest ^:live get-intersect
   (let [intersect-url (*url-for* ::server/get-intersect)]
     (testing "concept in ECL result set"
