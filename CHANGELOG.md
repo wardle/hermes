@@ -11,6 +11,7 @@ This log documents significant changes for each release.
 * Fix fallback to the default locale, which was used only if none of the languages requested was installed. It is now used for each concept without a preferred term in those languages. On a UK database, `Accept-Language: en-US` gave a 404 for the preferred description of a UK-only concept, no preferred term in search results, and left the concept out of `/v1/snomed/expand` with `preferred`. `match-locale` with `fallback?` now returns the default reference sets after those matched
 * Fix `/v1/snomed/concepts/:concept-id/properties` ignoring `Accept-Language` when a format is given, so that terms were always in the server's default locale
 * Fix `Accept-Language` with a language reference set in a list, such as `en-gb-x-999001261000000100,en-GB`. Either the reference set or the other languages were ignored. Each is now used, in order of preference
+* Fix `ja-JP` not matching the Japanese language reference set, which was listed under the invalid locale `ja-JA`
 
 ## [1.4.1713] - 2026-12-22
 
