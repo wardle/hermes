@@ -936,7 +936,13 @@
            ;; id of an inactive description
            ["24700007 {{ D id = 41399011 }}" #{}]
            ["24700007 {{ D id = 41399011, active = 0 }}" #{24700007}]
-           ;; dialect != : "Disseminated sclerosis" is acceptable, not preferred, in en-us
+           ;; either acceptability: "Disseminated sclerosis" is acceptable, not preferred, in en-us
+           ["24700007 {{ D term = \"disseminated\", dialect = en-us (prefer) }}" #{}]
+           ["24700007 {{ D term = \"disseminated\", dialect = en-us (prefer accept) }}" #{24700007}]
+           ["24700007 {{ D term = \"disseminated\", dialect = (en-us (prefer accept)) }}" #{24700007}]
+           ["24700007 {{ D term = \"disseminated\", dialect = en-us (900000000000548007 900000000000549004) }}" #{24700007}]
+           ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer accept) }}" #{}]
+           ;; dialect !=
            ["24700007 {{ D dialect != en-us }}" #{}]
            ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer) }}" #{24700007}]
            ["24700007 {{ D term = \"disseminated\", dialect != en-us (accept) }}" #{}]

@@ -426,7 +426,7 @@
       (let [d-alias (zx/xml1-> tag :dialectAlias zx/text)
             mapped (lang/dialect->refset-id d-alias)        ;; doesn't matter if alias is nil
             concept-id (zx/xml1-> tag :eclConceptReference :conceptId parse-conceptId)
-            acceptability (zx/xml1-> tag :acceptabilitySet parse-acceptability-set->kws)]
+            acceptability (seq (zx/xml-> tag :acceptabilitySet parse-acceptability-set->kws))]
         (recur
          (zip/next tag)
          (let [c (count results), is-even? (even? c), is-odd? (not is-even?)]
@@ -457,13 +457,13 @@
 
 (defn q-dialects
   "Returns a query for descriptions in any of the language reference sets if
-  `op` is \"=\", or in none of them if \"!=\". `refset-id->accept` is a map of
-  reference set id to acceptability, which is nil if either will do."
-  [op refset-id->accept]
-  (let [q (search/q-or (map (fn [[refset-id accept]]
-                              (if accept
-                                (search/q-acceptability accept refset-id)
-                                (search/q-description-memberOf refset-id))) refset-id->accept))]
+  `op` is \"=\", or in none of them if \"!=\". `refset-id->accepts` is a map
+  of reference set id to the acceptabilities that match, or nil for any."
+  [op refset-id->accepts]
+  (let [q (search/q-or (map (fn [[refset-id accepts]]
+                              (if accepts
+                                (search/q-or (map #(search/q-acceptability % refset-id) accepts))
+                                (search/q-description-memberOf refset-id))) refset-id->accepts))]
     (case op
       "=" q
       "!=" (search/q-not (search/q-match-all) q))))
@@ -500,7 +500,7 @@
   ;  because adding acceptability changes the generated query from one of concept
   ;  refset membership to using the 'preferred-in' and 'acceptable-in' indexes
   ;  specially designed for that purpose.
-  (let [acceptability-set (zx/xml1-> loc :acceptabilitySet parse-acceptability-set->kws)]
+  (let [acceptability-set (seq (zx/xml-> loc :acceptabilitySet parse-acceptability-set->kws))]
     (or (zx/xml1-> loc :dialectIdFilter #(parse-dialect-id-filter ctx acceptability-set %))
         (zx/xml1-> loc :dialectAliasFilter #(parse-dialect-alias-filter acceptability-set %)))))
 
