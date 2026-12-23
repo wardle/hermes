@@ -16,6 +16,7 @@ This log documents significant changes for each release.
 * Fix `Accept-Language` being ignored if it had an empty element, such as `en-US,,en`
 * Fix `:info.snomed.Concept/fullySpecifiedName` in the graph API ignoring `:accept-language`, so that the name was always in the default locale
 * Remove `include_historic` from the MCP tool `expand_ecl`, which now always returns one preferred term for each concept, in the language requested. Add `{{ + HISTORY }}` to the ECL expression to include inactive historical concepts
+* Fix ECL member filters with a set of dates, such as `{{ M effectiveTime = ("20020131" "20100401") }}`, which matched nothing. A member now matches if it has any of the dates. An empty date, `effectiveTime = ""`, threw an exception and now matches no members
 
 ## [1.4.1713] - 2026-12-22
 
