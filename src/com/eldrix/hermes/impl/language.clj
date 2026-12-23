@@ -117,7 +117,18 @@
    "en-nhs-pharmacy" 999000691000001104                     ;; |National Health Service realm language reference set (pharmacy part)|
    "en-uk-drug"      999000681000001101                     ;; |United Kingdom Drug Extension Great Britain English language reference set|
    "en-uk-ext"       999001251000000103                     ;; |United Kingdom Extension Great Britain English language reference set|
-   "en-gb"           900000000000508004})                   ;; |Great Britain English language reference set|
+   "en-gb"           900000000000508004                     ;; |Great Britain English language reference set|
+   "en-gb-x-drug"    999000681000001101
+   "en-gb-x-ext"     999001251000000103
+   "en-nz-x-pat"     281000210109
+   "en-x-gmdn"       608771002
+   "en-x-nhs-clinical" 999001261000000100
+   "en-x-nhs-dmd"    999000671000001103
+   "en-x-nhs-pharmacy" 999000691000001104
+   "de"              722130004
+   "es"              450828004
+   "fr"              722131000
+   "ja"              722129009})
 
 
 (def ^:private dialect-aliases
