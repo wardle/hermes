@@ -1587,21 +1587,32 @@
    "!=" members/q-time!=})
 
 (defn parse-time-value
-  "timeValue = QM [ year month day ] QM"
+  "timeValue = QM [ year month day ] QM
+  Returns a date, or :none if the value is empty."
   [loc]
-  (let [^int year (zx/xml1-> loc :year zx/text #(Integer/parseInt %))
-        ^int month (zx/xml1-> loc :month zx/text #(Integer/parseInt %))
-        ^int day (zx/xml1-> loc :day zx/text #(Integer/parseInt %))]
-    (LocalDate/of year month day)))
+  (if (zx/xml1-> loc :year)
+    (let [^int year (zx/xml1-> loc :year zx/text #(Integer/parseInt %))
+          ^int month (zx/xml1-> loc :month zx/text #(Integer/parseInt %))
+          ^int day (zx/xml1-> loc :day zx/text #(Integer/parseInt %))]
+      (LocalDate/of year month day))
+    :none))
 
 (defn parse-member-effective-time-filter
   "effectiveTimeFilter = effectiveTimeKeyword ws timeComparisonOperator ws ( timeValue / timeValueSet )
-   timeValueSet = \"(\" ws timeValue *(mws timeValue) ws \")"
+   timeValueSet = \"(\" ws timeValue *(mws timeValue) ws \")\"
+  With `=`, a member matches if it has any of the times in a set (ECL §6.9).
+  Every member has an effective time, so none matches an empty value."
   [_ctx refset-query loc]
   (let [op (zx/xml1-> loc :timeComparisonOperator zx/text)
         f (get time-comparison-ops op)
-        values (or (seq (zx/xml-> loc :timeValue parse-time-value)) (zx/xml-> loc :timeValueSet :timeValue parse-time-value))]
-    (members/q-and (into [refset-query] (mapv #(f "effectiveTime" %) values)))))
+        values (or (seq (zx/xml-> loc :timeValue parse-time-value)) (zx/xml-> loc :timeValueSet :timeValue parse-time-value))
+        q-time (fn [value]
+                 (cond
+                   (not= :none value) (f "effectiveTime" value)
+                   (= "!=" op) (members/q-all)
+                   :else (search/q-match-none)))
+        q-times (map q-time values)]
+    (members/q-and [refset-query (if (= "=" op) (members/q-or q-times) (members/q-and q-times))])))
 
 (defn parse-member-filter--active-filter
   "activeFilter = activeKeyword ws booleanComparisonOperator ws activeValue

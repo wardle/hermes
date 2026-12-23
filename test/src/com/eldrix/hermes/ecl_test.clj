@@ -471,7 +471,15 @@
           neq (hermes/ecl->concept-ids *svc* "^ * {{ M effectiveTime != \"20000101\" }}")
           eq  (hermes/ecl->concept-ids *svc* "^ * {{ M effectiveTime = \"20000101\" }}")]
       (is (= all neq) "effectiveTime != an impossibly-early date should match every member of any reference set")
-      (is (empty? eq) "effectiveTime = an impossibly-early date should match no member of any reference set"))))
+      (is (empty? eq) "effectiveTime = an impossibly-early date should match no member of any reference set")))
+  (testing "M effectiveTime filters with a set of dates, or an empty date"
+    (let [same-as #(hermes/ecl->concept-ids *svc* (str "^ 900000000000527005 " %))
+          a (same-as "{{ M effectiveTime = \"20020131\" }}")
+          b (same-as "{{ M effectiveTime = \"20100401\" }}")]
+      (is (and (seq a) (seq b)))
+      (is (= (into a b) (same-as "{{ M effectiveTime = (\"20020131\" \"20100401\") }}")) "= a set matches any of its dates")
+      (is (empty? (same-as "{{ M effectiveTime = \"\" }}")))
+      (is (= (same-as "") (same-as "{{ M effectiveTime != \"\" }}"))))))
 
 (deftest ^:live test-member-of-with-constraint-operator
   (testing "a constraint operator before memberOf applies to the member set (ECL §5.4)"
