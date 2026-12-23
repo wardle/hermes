@@ -130,6 +130,14 @@
     (testing "invalid concept ID (bad check digit) returns 400"
       (is (= 400 (:status (response-for *connector* :get (str subsumes-url "?a=24700007&b=24700001"))))))))
 
+(deftest ^:live get-search-constraint
+  (let [url (str (*url-for* ::server/get-search) "?s=append&maxHits=2")]
+    (testing "constraint and ecl are synonyms"
+      (is (= (:body (response-for *connector* :get (str url "&constraint=%3C71388002")))
+             (:body (response-for *connector* :get (str url "&ecl=%3C71388002"))))))
+    (testing "both constraint and ecl"
+      (is (= 400 (:status (response-for *connector* :get (str url "&constraint=%3C71388002&ecl=%3C71388002"))))))))
+
 (deftest ^:live get-expand-dialect
   (let [url (str (*url-for* ::server/get-expand) "?ecl=80146002&preferred=true")
         terms (fn [query] (map #(get % "term") (charred/read-json (:body (response-for *connector* :get (str url query))))))]

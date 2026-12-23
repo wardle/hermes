@@ -271,7 +271,7 @@ Parameters:
 | Parameter | Default | Description |
 |---|---|---|
 | `s` | — | Search text |
-| `constraint` / `ecl` | — | ECL expression to constrain results |
+| `constraint` / `ecl` | — | ECL expression to constrain results. These are synonyms: give only one |
 | `maxHits` | — | Maximum number of results (1-9999) |
 | `isA` | — | Constrain to descendants of this concept |
 | `refset` | — | Constrain to members of this reference set |

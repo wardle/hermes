@@ -287,6 +287,8 @@
         inactiveDescriptions (get-param params :inactiveDescriptions)
         removeDuplicates (get-param params :removeDuplicates)
         fsn (get-param params :fsn)]
+    (when (and constraint ecl)
+      (throw (ex-info "'constraint' and 'ecl' are the same parameter: give only one" {:error :invalid-value})))
     (cond-> {}
       s (assoc :s s)
       constraint (assoc :constraint constraint)
