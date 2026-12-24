@@ -1706,9 +1706,9 @@
   (let [history-keyword (zx/xml1-> loc :historyKeyword zx/text)
         history-profile-suffix (zx/xml1-> loc :historyProfileSuffix zx/text)
         profile (when history-profile-suffix (keyword (str/upper-case (str history-keyword history-profile-suffix))))
-        history-subset (zx/xml1-> loc :historySubset :expressionConstraint #(parse-expression-constraint ctx %))]
-    (or history-subset
-        (search/q-concept-ids (store/history-profile store profile)))))
+        history-subset (zx/xml1-> loc :historySubset :expressionConstraint #(parse-expression-constraint ctx %))
+        q (search/q-concept-ids (store/history-profile store profile))]
+    (if history-subset (search/q-and [history-subset q]) q)))
 
 (defn apply-filter-constraints
   [base-query _ctx filter-constraints]
