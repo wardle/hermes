@@ -345,6 +345,9 @@
       (empty? type-ids)
       (throw (ex-info (str "unknown type-id filter; type ids not found: " (zx/text loc)) {:error :not-found, :s (zx/text loc)}))
 
+      (and (= "=" boolean-comparison-operator) (some #{snomed/Definition} type-ids))
+      (throw (ex-info "text definitions are not supported" {:error :not-supported, :s (zx/text loc)}))
+
       (= "=" boolean-comparison-operator)
       (search/q-typeAny type-ids)
 
@@ -370,7 +373,9 @@
         type-tokens (map keyword (zx/xml-> loc :typeTokenSet :typeToken zx/text))
         types (map type-token->type-id (filter identity (conj type-tokens type-token)))
         type-ids (case boolean-comparison-operator
-                   "=" types
+                   "=" (if (some #{snomed/Definition} types)
+                         (throw (ex-info "text definitions are not supported" {:error :not-supported, :s (zx/text loc)}))
+                         types)
                    "!=" (set/difference (store/all-children store 900000000000446008) (set types))
                    (throw (ex-info "invalid boolean operator for type token filter" {:error :invalid-value, :s (zx/text loc), :op boolean-comparison-operator})))]
     (search/q-typeAny type-ids)))

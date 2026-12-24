@@ -387,8 +387,10 @@
    ;; term != a set, and the definition type
    {:ecl "24700007 {{ D term = \"disseminated\", term != (\"xyz\" \"abc\") }}" :expected #{24700007}}
    {:ecl "24700007 {{ D term = \"disseminated\", term != (\"xyz\" \"disseminated\") }}" :expected #{}}
-   {:ecl "24700007 {{ D type = def }}" :expected #{}}
-   {:ecl "24700007 {{ D type = (syn def) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D type = def }}" :error :not-supported} ;; text definitions are not imported
+   {:ecl "24700007 {{ D type = (syn def) }}" :error :not-supported}
+   {:ecl "24700007 {{ D typeId = 900000000000550004 }}" :error :not-supported}
+   {:ecl "24700007 {{ D type != def }}" :expected #{24700007}}
 
    ;; dialect sets: "Pulmonary oedema" is preferred in en-gb and is not in en-us
    {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us) }}" :expected #{}}
@@ -761,6 +763,7 @@
    {:ecl "24700007 AND > (24700007 OR 426373005)" :expected #{24700007}}
    ;; a boolean member field
    {:ecl "363698007 AND ^ 723561005 {{ M grouped = true }}" :expected #{363698007}}
+   {:ecl "< 404684003 |Clinical finding| {{ D type = def, moduleId = 900000000000207008 |SNOMED CT core module| }}" :error :not-supported}
    {:ecl "<< 195967001 |Asthma| {{ + HISTORY (*) }}"
     :f   (fn [ids] (is (ids 187687003)) (is (ids 195939005)))}])
 
