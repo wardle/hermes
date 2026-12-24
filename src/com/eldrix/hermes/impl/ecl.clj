@@ -1578,7 +1578,7 @@
 
 (defn parse-member-field--boolean
   [_ctx refset-query refset-field-name comparison-op loc]
-  (let [v (parse-boolean (zx/text loc))]
+  (let [v (some? (zx/xml1-> loc :true))]
     (case comparison-op
       "=" (members/q-and [refset-query (members/q-field-boolean refset-field-name v)])
       "!=" (members/q-and [refset-query (members/q-field-boolean refset-field-name (not v))]))))

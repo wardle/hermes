@@ -758,7 +758,9 @@
    {:ecl "24136001 AND ^ *" :expected #{24136001}}
 
    ;; an ancestor that is itself in the set
-   {:ecl "24700007 AND > (24700007 OR 426373005)" :expected #{24700007}}])
+   {:ecl "24700007 AND > (24700007 OR 426373005)" :expected #{24700007}}
+   ;; a boolean member field
+   {:ecl "363698007 AND ^ 723561005 {{ M grouped = true }}" :expected #{363698007}}])
 
 (deftest ^:live test-ecl
   (doseq [{:keys [ecl expected error as f]} ecl-tests]
