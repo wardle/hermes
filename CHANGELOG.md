@@ -20,6 +20,10 @@ This log documents significant changes for each release.
 * Add ECL description filters for module, `{{ D moduleId = 900000000000207008 }}`, and description id, `{{ D id = 670169018 }}`, and support `!=` in dialect filters, such as `{{ D dialect != en-us }}`
 * Fix ECL dialect filters with more than one acceptability, such as `{{ D dialect = en-us (prefer accept) }}`, which used only the first. A description now matches if it has any of them
 * Fix ECL dialect sets, such as `{{ D dialect = (en-gb en-us) }}`, which also matched the dialects of any filter later in the expression. A set with an acceptability for one dialect and another for the whole filter, `dialect = (en-us en-gb (accept)) (prefer)`, threw an exception and is now accepted
+* Fix ECL `>` applied to a set, such as `> (24700007 OR 426373005)` or `> ^ 723264001`, which left out any member that is an ancestor of another member
+* Fix ECL member filters on boolean fields, such as `{{ M grouped = true }}`, which matched nothing
+* Fix ECL `{{ + HISTORY (*) }}`, which threw an exception. A history subset is now limited to the historical association reference sets
+* Reject the ECL description type `def`, as in `{{ D type = def }}`, as not supported. Text definitions are not imported, so it matched nothing before
 
 ## [1.4.1713] - 2026-12-22
 
