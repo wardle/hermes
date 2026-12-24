@@ -10,7 +10,6 @@
   "Search creates a Lucene search index for descriptions."
   (:require [clojure.core.async :as a]
             [clojure.java.io :as io]
-            [clojure.set :as set]
             [clojure.spec.alpha :as s]
             [clojure.spec.gen.alpha :as gen]
             [clojure.string :as str]
@@ -639,9 +638,9 @@ items."
     (LongPoint/newSetQuery "concept-id" parent-ids)))
 
 (defn q-ancestorOfAny
-  "A query for concepts that are ancestors the specified concepts."
+  "A query for concepts that are ancestors of any of the specified concepts."
   [store ^Collection concept-ids]
-  (let [^Collection parent-ids (set/difference (store/all-parents store concept-ids) (set concept-ids))]
+  (let [^Collection parent-ids (store/all-parents store (into #{} (mapcat #(store/proximal-parent-ids store %)) concept-ids))]
     (LongPoint/newSetQuery "concept-id" parent-ids)))
 
 (defn q-ancestorOrSelfOf

@@ -755,7 +755,10 @@
    ;; 6.1 wildcards, narrowed to one concept
    {:ecl "24700007 AND >! *" :expected #{24700007}}
    {:ecl "426373005 AND >! *" :expected #{}}
-   {:ecl "24136001 AND ^ *" :expected #{24136001}}])
+   {:ecl "24136001 AND ^ *" :expected #{24136001}}
+
+   ;; an ancestor that is itself in the set
+   {:ecl "24700007 AND > (24700007 OR 426373005)" :expected #{24700007}}])
 
 (deftest ^:live test-ecl
   (doseq [{:keys [ecl expected error as f]} ecl-tests]
