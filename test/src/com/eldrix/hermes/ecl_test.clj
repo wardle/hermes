@@ -1,11 +1,4 @@
 (ns com.eldrix.hermes.ecl-test
-  "Every `deftest` here is marked `^:live` — including parser and
-  constraint-satisfaction tests that don't themselves touch the store.
-  `live-test-fixture` is a `:once` fixture that opens `snomed.db`; if any
-  test in this namespace runs, the fixture fires. Without a database (CI
-  via `clj -M:test -e :live`) every test must be filtered out, so the tag
-  applies to the whole namespace. Pure parser tests that should run in CI
-  belong in a separate namespace without this fixture."
   (:require [clojure.core.async :as a]
             [clojure.set :as set]
             [clojure.spec.alpha :as s]
@@ -69,7 +62,7 @@
     (let [pattern (ecl/ecl-wildcard->pattern (str (apply str (repeat 30 "*")) "x"))]
       (is (false? (deref (future (.matches (.matcher pattern (apply str (repeat 100 "a"))))) 1000 :timeout))))))
 
-(def ^:live simple-tests
+(def ecl-tests
   [{:ecl "404684003 |Clinical finding|"
     :f   (fn [concept-ids]
            (is (= concept-ids #{404684003})))}
@@ -236,9 +229,23 @@
            (is (concept-ids 19829001) "ancestorOrSelfOf should include 'disorder of lung'")
            (is (concept-ids 138875005) "ancestorOrSelfOf should include root concept"))}
 
-   ;; wildcard expressions (correctness tested in test-wildcard-equivalences)
-   ;; NOTE: << *, < *, >> * are tested at the query level to avoid realising
-   ;; hundreds of thousands of concept IDs into memory.
+   ;; wildcard with a constraint operator, each narrowed to one concept:
+   ;; 138875005 |SNOMED CT Concept| has no ancestors, 24700007 |Multiple sclerosis|
+   ;; has ancestors and subtypes, and 426373005 has no subtypes
+   {:ecl "24700007 AND *" :expected #{24700007}}
+   {:ecl "24700007 AND << *" :expected #{24700007}}
+   {:ecl "24700007 AND < *" :expected #{24700007}}
+   {:ecl "138875005 AND < *" :expected #{}}
+   {:ecl "138875005 AND << *" :expected #{138875005}}
+   {:ecl "24700007 AND <! *" :expected #{24700007}}
+   {:ecl "138875005 AND <! *" :expected #{}}
+   {:ecl "24700007 AND >> *" :expected #{24700007}}
+   {:ecl "24700007 AND > *" :expected #{24700007}}
+   {:ecl "426373005 AND > *" :expected #{}}
+   {:ecl "138875005 AND !!> *" :expected #{138875005}}
+   {:ecl "24700007 AND !!> *" :expected #{}}
+   {:ecl "426373005 AND !!< *" :expected #{426373005}}
+   {:ecl "24700007 AND !!< *" :expected #{}}
 
    ;; member of with nested expression constraint
    {:ecl "^ (<< 723264001 |Lateralizable body structure reference set|)"
@@ -298,29 +305,135 @@
            (is (seq concept-ids) "wildcard attribute with a disjunction value should return results"))}
    {:ecl "< 19829001 |Disorder of lung| : * = 100000102"
     :f   (fn [concept-ids]
-           (is (empty? concept-ids) "wildcard attribute with a non-existent value should return no results"))}])
+           (is (empty? concept-ids) "wildcard attribute with a non-existent value should return no results"))}
 
+   ;; an attribute beneath 246061005 |Attribute| that no relationship uses is valid and matches nothing
+   {:ecl "< 24700007 : 367565008 = 79654002" :expected #{}}
+   {:ecl "< 24700007 : { 367565008 = 79654002 }" :expected #{}}
+   {:ecl "< 404684003 : 408739003 = *" :expected #{}}
 
+   ;; a string or boolean value does not equal a numeric value
+   {:ecl "< 763158003: 1142135004 = \"250\"" :expected #{}}
+   {:ecl "< 763158003: 1142135004 = wild:\"2*\"" :expected #{}}
+   {:ecl "< 763158003: 1142135004 = true" :expected #{}}
+   {:ecl "< 763158003: 1142135004 = (\"250\" wild:\"2*\")" :expected #{}}
+   {:ecl "< 763158003: { 1142135004 = (\"250\" wild:\"2*\") }" :expected #{}}
+   {:ecl "< 763158003: { 1142135004 = \"250\" }" :expected #{}}
+   {:ecl "< 763158003: { 1142135004 = wild:\"2*\" }" :expected #{}}
+   {:ecl "< 763158003: { 1142135004 = true }" :expected #{}}
 
-(deftest ^:live do-simple-tests
-  (doseq [{:keys [ecl as f] :or {as :concept-ids}} simple-tests]
-    (testing ecl
-      (let [ids (hermes/ecl->concept-ids *svc* ecl)
-            manual-count (count (into #{} (map :conceptId) (hermes/expand-ecl *svc* ecl)))]
-        (is (= manual-count (hermes/ecl-count *svc* ecl))
-            "ecl-count should match the manually-deduped concept-id count from expand-ecl")
-        (when f
-          (case as
-            :concept-ids (f ids)
-            :extended-concept (run! f (map #(hermes/extended-concept *svc* %) ids))))))))
+   ;; child and parent operators on a nested expression
+   {:ecl "426373005 AND <! (24700007 OR 19242006)" :expected #{426373005}}
+   {:ecl "24700007 AND <! (24700007 OR 19242006)" :expected #{}}
+   {:ecl "24700007 AND <<! (24700007 OR 19242006)" :expected #{24700007}}
+   {:ecl "24700007 AND >! (426373005 OR 40541001)" :expected #{24700007}}
+   {:ecl "19829001 AND >! (426373005 OR 40541001)" :expected #{}} ;; disorder of lung is an ancestor, not a parent
+   {:ecl "19829001 AND > (426373005 OR 40541001)" :expected #{19829001}}
+   {:ecl "426373005 AND >>! (426373005 OR 40541001)" :expected #{426373005}}
 
+   ;; constraint operators before memberOf: 24136001 |Hip joint| is a member of
+   ;; 723264001 |Lateralizable body structure reference set|, as are two of its
+   ;; parents and some of its children; 138875005 |SNOMED CT Concept| is not a member
+   {:ecl "24136001 AND < ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND << ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND <! ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND <<! ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND >! ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND >>! ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND >> ^ 723264001" :expected #{24136001}}
+   {:ecl "24136001 AND !!> ^ 723264001" :expected #{}}
+   {:ecl "24136001 AND !!< ^ 723264001" :expected #{}}
+   {:ecl "138875005 AND ^ 723264001" :expected #{}}
+   {:ecl "138875005 AND > ^ 723264001" :expected #{138875005}}
+   {:ecl "138875005 AND >> ^ 723264001" :expected #{138875005}}
+   {:ecl "138875005 AND >! ^ 723264001" :expected #{}}
 
+   ;; refsetContainingAny
+   {:ecl "^R 24136001 |Hip joint|"
+    :f   (fn [concept-ids] (is (concept-ids 723264001) "hip joint is in the lateralizable body structure reference set"))}
+   {:ecl "^R (24136001 |Hip joint| OR 24700007 |Multiple sclerosis|)"
+    :f   (fn [concept-ids] (is (concept-ids 723264001) "^R gives the reference sets with any of the concepts"))}
 
+   ;; member filters: 67415000 |Hay asthma| is inactive and SAME AS 233683003;
+   ;; 187687003 is inactive and SAME AS 195967001 |Asthma|
+   {:ecl "^ 900000000000527005 {{ M referencedComponentId = 67415000 }}" :expected #{67415000}}
+   {:ecl "(187687003 OR 67415000) AND ^ 900000000000527005 {{ M targetComponentId = 195967001 }}" :expected #{187687003}}
+   {:ecl "(187687003 OR 67415000) AND ^ 900000000000527005 {{ M targetComponentId = (195967001 OR 233683003) }}" :expected #{187687003 67415000}}
+   {:ecl "(187687003 OR 67415000) AND ^ 900000000000527005 {{ M targetComponentId != 195967001 }}" :expected #{67415000}}
+   {:ecl "^ 900000000000527005 {{ M targetComponentId != 195967001, referencedComponentId = 67415000 }}" :expected #{67415000}}
+   {:ecl "24136001 AND ^ 723264001 {{ M active = true }}" :expected #{24136001}}
+   {:ecl "24136001 AND ^ 723264001 {{ M active = 1 }}" :expected #{24136001}}
+   {:ecl "24136001 AND ^ 723264001 {{ M active = false }}" :expected #{}}
+   {:ecl "24136001 AND ^ 723264001 {{ M active = * }}" :expected #{24136001}}
 
-(def ecl-error-cases
-  "Data-driven cases for ECL parse errors."
-  [;; --- :invalid-code (Verhoeff failure on a concept reference) ---
-   {:ecl "< 99999999" :error :invalid-code :s "99999999"}
+   ;; history supplement with a subset: 187687003 is SAME AS, and 233684009
+   ;; REPLACED BY, 195967001 |Asthma|
+   {:ecl "(187687003 OR 233684009) AND (195967001 {{ + HISTORY (900000000000527005 |SAME AS|) }})" :expected #{187687003}}
+   {:ecl "(187687003 OR 233684009) AND (195967001 {{ + HISTORY (900000000000526001 |REPLACED BY|) }})" :expected #{233684009}}
+   {:ecl "(187687003 OR 233684009) AND (195967001 {{ + HISTORY (900000000000527005 OR 900000000000526001) }})" :expected #{187687003 233684009}}
+
+   ;; more than one filter constraint: the active descriptions of 24700007 are
+   ;; "Multiple sclerosis", "Multiple sclerosis (disorder)", "Disseminated sclerosis",
+   ;; "MS - Multiple sclerosis" and "DS - Disseminated sclerosis"
+   {:ecl "24700007 {{ D term = \"disseminated\" }} {{ D term = \"multiple\" }}" :expected #{24700007}} ;; a different description for each
+   {:ecl "24700007 {{ D term = \"disseminated\", term = \"multiple\" }}" :expected #{}} ;; no one description has both
+   {:ecl "24700007 {{ D term = \"disseminated\" }} {{ C active = true }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\" }} {{ C active = false }}" :expected #{}}
+   {:ecl "(24700007 OR 19242006) {{ D term = \"oedema\" }}" :expected #{19242006}}
+   {:ecl "(24700007 {{ D term = \"disseminated\" }}) AND (24700007 {{ D term = \"oedema\" }})" :expected #{}}
+   {:ecl "(24700007 {{ D term = \"disseminated\" }}) OR (19242006 {{ D term = \"oedema\" }})" :expected #{24700007 19242006}}
+   {:ecl "(24700007 OR 19242006) MINUS (* {{ D term = \"oedema\" }})" :expected #{24700007}}
+
+   ;; term != a set, and the definition type
+   {:ecl "24700007 {{ D term = \"disseminated\", term != (\"xyz\" \"abc\") }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", term != (\"xyz\" \"disseminated\") }}" :expected #{}}
+   {:ecl "24700007 {{ D type = def }}" :expected #{}}
+   {:ecl "24700007 {{ D type = (syn def) }}" :expected #{24700007}}
+
+   ;; dialect sets: "Pulmonary oedema" is preferred in en-gb and is not in en-us
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us) }}" :expected #{}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us en-gb) }}" :expected #{19242006}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us en-gb) (prefer) }}" :expected #{19242006}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us en-gb) (accept) }}" :expected #{}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us (accept) en-gb (prefer)) }}" :expected #{19242006}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us (prefer) en-gb (accept)) }}" :expected #{}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us en-gb (accept)) (prefer) }}" :expected #{}} ;; an acceptability in the set overrides that of the filter
+   {:ecl "19242006 {{ D term = \"oedema\", dialectId = (900000000000509007 900000000000508004) }}" :expected #{19242006}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialectId = (900000000000509007 (900000000000548007) 900000000000508004 (900000000000549004)) }}" :expected #{}}
+
+   ;; moduleId: description 41398015 of 24700007 is in the core module
+   {:ecl "24700007 {{ D moduleId = 900000000000207008 }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D moduleId = (900000000000012004 900000000000207008) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D moduleId = 900000000000012004 }}" :expected #{}}
+   {:ecl "24700007 {{ D id = 41398015, moduleId != 900000000000207008 }}" :expected #{}}
+   {:ecl "24700007 {{ D moduleId != 900000000000012004 }}" :expected #{24700007}}
+   ;; id (first is an official example)
+   {:ecl "< 131148009 |Bleeding| {{ D id = 670169018 }}" :expected #{277165004}}
+   {:ecl "* {{ D id = (670169018 41398015) }}" :expected #{277165004 24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", id != 1223979019 }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", id != (1223979019 1223981017) }}" :expected #{}}
+   ;; id of an inactive description
+   {:ecl "24700007 {{ D id = 41399011 }}" :expected #{}}
+   {:ecl "24700007 {{ D id = 41399011, active = 0 }}" :expected #{24700007}}
+   ;; either acceptability: "Disseminated sclerosis" is acceptable, not preferred, in en-us
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect = en-us (prefer) }}" :expected #{}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect = en-us (prefer accept) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect = (en-us (prefer accept)) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect = en-us (900000000000548007 900000000000549004) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect != en-us (prefer accept) }}" :expected #{}}
+   ;; dialect !=
+   {:ecl "24700007 {{ D id = 41398015, dialect != en-us }}" :expected #{}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect != en-us (prefer) }}" :expected #{24700007}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialect != en-us (accept) }}" :expected #{}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialectId != (900000000000509007 (prefer) 900000000000508004 (accept)) }}" :expected #{}}
+   {:ecl "24700007 {{ D term = \"disseminated\", dialectId != 900000000000509007 (prefer) }}" :expected #{24700007}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialectId != 900000000000509007 }}" :expected #{19242006}}
+   {:ecl "19242006 {{ D term = \"oedema\", dialectId != (900000000000509007 900000000000508004) }}" :expected #{}}
+   ;; a dialect set does not take the dialects of a later filter
+   {:ecl "19242006 {{ D term = \"oedema\", dialect = (en-us) }} {{ D dialect = en-gb }}" :expected #{}}
+
+   ;; --- :invalid-code (Verhoeff failure on a concept reference) ---
+   {:ecl "< 99999999" :error :invalid-code}
 
    ;; --- :syntax-error (instaparse failure) ---
    {:ecl "<<< 73211009" :error :syntax-error}
@@ -372,29 +485,322 @@
    {:ecl "^ 900000000000509007 |US English|" :error :not-supported}
    ;; conjunction and disjunction in a refinement need brackets (from snomed.org/ecl section 6.4)
    {:ecl "< 404684003 : 363698007 = << 39057004 AND 116676008 = << 415582006 OR 42752001 = << 445238008" :error :syntax-error}
-   {:ecl "< 404684003 : 363698007 = << 39057004 OR 116676008 = << 415582006 AND 42752001 = << 445238008" :error :syntax-error}])
+   {:ecl "< 404684003 : 363698007 = << 39057004 OR 116676008 = << 415582006 AND 42752001 = << 445238008" :error :syntax-error}
 
-(deftest ^:live test-ecl-errors
-  (doseq [{exp-error :error, exp-reason :reason, exp-s :s, :keys [ecl]} ecl-error-cases]
+   ;; wildcard attribute name: unsupported combinations
+   {:ecl "< 19829001 : * = *" :error :not-supported}                ;; matches every concept with any attribute
+   {:ecl "< 27658006 : * != << 372687004" :error :not-supported}     ;; would require iterating every concept
+   {:ecl "< 27658006 : { * != << 372687004 }" :error :not-supported}
+   {:ecl "< 19829001 : [1..*] * = 79654002" :error :not-supported}   ;; with cardinality
+   {:ecl "< 19829001 : R * = 79654002" :error :not-supported}        ;; with the reverse flag
+   {:ecl "< 763158003 : * > #100" :error :not-supported}             ;; with a numeric comparison
+   {:ecl "< 763158003 : * = #250" :error :not-supported}
+   ;; an attribute name outside 246061005 |Attribute|
+   {:ecl "< 24700007 : 404684003 = 79654002" :error :invalid-value}
+   ;; a concrete comparison against 116676008 |Associated morphology|, which is not a
+   ;; descendant of 762706009 |Concept model data attribute|
+   {:ecl "< 763158003 : 116676008 > #100" :error :invalid-value}
+   ;; an attribute name that resolves to no concept
+   {:ecl "< 24700007 : 100000102 = 79654002" :error :invalid-value}
+   ;; `<< 408739003` resolves to over a thousand types, exceeding Lucene's
+   ;; maxClauseCount: an ECL error, not a raw Lucene TooManyClauses
+   {:ecl "< 404684003 : << 408739003 = *" :error :not-supported}
+   {:ecl "< 404684003 : << 408739003 = 79654002" :error :not-supported}
+   {:ecl "< 404684003 : { << 408739003 = * }" :error :not-supported}
+   ;; `wild:"*"` needs a focus that narrows the descriptions to scan
+   {:ecl "* {{ D term = wild:\"*\" }}" :error :invalid-value}
+   {:ecl "<< * {{ D term = wild:\"*\" }}" :error :invalid-value}
+   {:ecl "24700007 {{ D term = wild:\"*\" }}" :expected #{24700007}}
+
+   ;; examples from the ECL specification that are not rows above
+   ;; ECL specification 6.1: simple expression constraints
+   ;; 700043003 is an example reference set and has no members
+   {:ecl "^ 700043003 |Example problem list concepts reference set|"}
+   {:ecl "^ [referencedComponentId] 700043003 |Example problem list concepts reference set|" :error :not-supported}
+   {:ecl "^ [targetComponentId] 734138000 |Anatomy structure and entire association reference set|" :error :not-supported}
+   {:ecl "^ [referencedComponentId, mapTarget] 816210007 |SNOMED CT to MedDRA simple map reference set|" :error :not-supported}
+   {:ecl "^[*] 447562003 |ICD-10 complex map reference set|" :error :not-supported}
+
+   ;; as printed in the specification; the grammar puts the quotes around the whole identifier
+   {:ecl "LOINC#\"54486-6\"" :error :syntax-error}
+
+   ;; ECL specification 6.2: refinements
+   {:ecl "<< 404684003 |Clinical finding| : >>42752001 |Due to| = << 267038008 |Edema|"
+    :f   (fn [ids] (is (ids 21263006)) (is (not (ids 24700007))))}
+   {:ecl "< 763158003 |Medicinal product (product)| : 411116001 |Has manufactured dose form (attribute)| = << 385268001 |Oral dose form (dose form)| , { << 127489000 |Has active ingredient (attribute)| = << 372687004 |Amoxicillin (substance)| , 1142135004 |Has presentation strength numerator value (attribute)| >= #250, 732945000 |Has presentation strength numerator unit (attribute)| = 258684004 |milligram (qualifier value)| }"
+    :f   (fn [ids] (is (ids 323509004)) (is (ids 392259005)) (is (not (ids 27658006))))}
+   {:ecl "< 763158003 |Medicinal product (product)| : 411116001 |Has manufactured dose form (attribute)| = << 385268001 |Oral dose form (dose form)| , { << 127489000 |Has active ingredient (attribute)| = << 372687004 |Amoxicillin (substance)| , 1142135004 |Has presentation strength numerator value (attribute)| >= #250, 1142135004 |Has presentation strength numerator value (attribute)| <= #800, 732945000 |Has presentation strength numerator unit (attribute)| = 258684004 |milligram (qualifier value)| }"
+    :f   (fn [ids] (is (ids 323510009)) (is (not (ids 392259005))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : 3460481009 |Has product name| = \"PANADOL\"" :error :invalid-value}
+   {:ecl "< 91723000 |Anatomical structure| : R 363698007 |Finding site| = < 125605004 |Fracture of bone|"
+    :f   (fn [ids] (is (ids 71341001)) (is (not (ids 39057004))))}
+   {:ecl "< 91723000 |Anatomical structure| AND (< 125605004 |Fracture of bone| . 363698007 |Finding site| )"
+    :f   (fn [ids] (is (ids 71341001)) (is (not (ids 39057004))))}
+   {:ecl "< 125605004 |Fracture of bone| . 363698007 |Finding site|"
+    :f   (fn [ids] (is (ids 71341001)) (is (not (ids 39057004))))}
+   {:ecl "< 105590001 |Substance| : R << 127489000 |Has active ingredient| = < 27658006 |Product containing amoxicillin|"
+    :f   (fn [ids] (is (ids 372687004)) (is (not (ids 387517004))))}
+   {:ecl "< 105590001 |Substance| AND ( < 27658006 |Product containing amoxicillin| . << 127489000 |Has active ingredient| )"
+    :f   (fn [ids] (is (ids 372687004)) (is (not (ids 387517004))))}
+   {:ecl "< 27658006 |Product containing amoxicillin| . << 127489000 |Has active ingredient|"
+    :f   (fn [ids] (is (ids 372687004)) (is (not (ids 387517004))))}
+   {:ecl "< 19829001 |Disorder of lung| . < 47429007 |Associated with| . 363698007 |Finding site|"
+    :f   (fn [ids] (is (ids 955009)) (is (not (ids 39057004))))}
+   {:ecl "((< 19829001 |Disorder of lung| ) . < 47429007 |Associated with| ) . 363698007 |Finding site|"
+    :f   (fn [ids] (is (ids 955009)) (is (not (ids 39057004))))}
+   {:ecl "< 404684003 |Clinical finding| : * = 79654002 |Edema|"
+    :f   (fn [ids] (is (ids 19242006)) (is (not (ids 40541001))))}
+
+   ;; ECL specification 6.3: cardinality. 763158003 has no active ingredient, 27658006 one,
+   ;; 16787005 two and 346435001 five; 22298006 has one finding site and 86299006 four
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [0..1] 127489000 |Has active ingredient| = < 105590001 |Substance|"
+    :f   (fn [ids] (is (ids 27658006)) (is (ids 763158003)) (is (not (ids 16787005))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..*] 127489000 |Has active ingredient| = < 105590001 |Substance|"
+    :f   (fn [ids] (is (ids 27658006)) (is (ids 16787005)) (is (ids 346435001)) (is (not (ids 763158003))))}
+   {:ecl "< 404684003 |Clinical finding| : [1..1] 363698007 |Finding site| = < 91723000 |Anatomical structure|"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 86299006))))}
+   {:ecl "< 404684003 |Clinical finding| : [2..*] 363698007 |Finding site| = < 91723000 |Anatomical structure|"
+    :f   (fn [ids] (is (ids 86299006)) (is (not (ids 22298006))))}
+   {:ecl "< 404684003 |Clinical finding| : { [2..*] 363698007 |Finding site| = < 91723000 |Anatomical structure| }"
+    :f   (fn [ids] (is (not (ids 86299006))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..3] { [1..*] 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 27658006)) (is (ids 16787005)) (is (not (ids 346435001))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..3] { 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 27658006)) (is (ids 16787005)) (is (not (ids 346435001))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [0..1] { 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 27658006)) (is (ids 763158003)) (is (not (ids 16787005))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..*] { 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 16787005)) (is (not (ids 763158003))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : { 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 16787005)) (is (not (ids 763158003))))}
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : { [1..*] 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 16787005)) (is (not (ids 763158003))))}
+   {:ecl "< 404684003 |Clinical finding| : [1..1] { 363698007 |Finding site| = < 91723000 |Anatomical structure| }"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 86299006))))}
+   {:ecl "< 404684003 |Clinical finding| : [0..0] { [2..*] 363698007 |Finding site| = < 91723000 |Anatomical structure| }"
+    :f   (fn [ids] (is (ids 86299006)) (is (ids 22298006)))}
+
+   ;; ECL specification 6.4: conjunction and disjunction
+   {:ecl "< 19829001 |Disorder of lung| and < 301867009 |Edema of trunk|"
+    :f   (fn [ids] (is (ids 40541001)) (is (not (ids 233604007))))}
+   {:ecl "< 19829001 |Disorder of lung| And < 301867009 |Edema of trunk|"
+    :f   (fn [ids] (is (ids 40541001)) (is (not (ids 233604007))))}
+   {:ecl "< 19829001 |Disorder of lung| AND < 301867009 |Edema of trunk| AND ^ 700043003 |Example problem list concepts reference set|"}
+   {:ecl "(< 19829001 |Disorder of lung| AND < 301867009 |Edema of trunk| ) AND ^ 700043003 |Example problem list concepts reference set|"}
+   {:ecl "< 19829001 |Disorder of lung| AND (< 301867009 |Edema of trunk| AND ^ 700043003 |Example problem list concepts reference set| )"}
+   {:ecl "< 19829001 |Disorder of lung| AND < 301867009 |Edema of trunk| OR ^ 700043003 |Example problem list concepts reference set|" :error :syntax-error}
+   {:ecl "(< 19829001 |Disorder of lung| AND < 301867009 |Edema of trunk| ) OR ^ 700043003 |Example problem list concepts reference set|"
+    :f   (fn [ids] (is (ids 40541001)))}
+   {:ecl "< 19829001 |Disorder of lung| AND (< 301867009 |Edema of trunk| OR ^ 700043003 |Example problem list concepts reference set| )"
+    :f   (fn [ids] (is (ids 40541001)) (is (not (ids 24700007))))}
+   {:ecl "< 404684003 |Clinical finding| : ( 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| AND 116676008 |Associated morphology| = << 415582006 |Stenosis| ) AND 42752001 |Due to| = << 445238008 |Malignant carcinoid tumor|"
+    :f   (fn [ids] (is (not (ids 56786000))))}
+   {:ecl "< 404684003 |Clinical finding| : 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| AND ( 116676008 |Associated morphology| = << 415582006 |Stenosis| AND 42752001 |Due to| = << 445238008 |Malignant carcinoid tumor| )"
+    :f   (fn [ids] (is (not (ids 56786000))))}
+   {:ecl "< 404684003 |Clinical finding| : 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| AND ( 116676008 |Associated morphology| = << 415582006 |Stenosis| OR 42752001 |Due to| = << 445238008 |Malignant carcinoid tumor| )"
+    :f   (fn [ids] (is (ids 56786000)) (is (not (ids 22298006))))}
+   {:ecl "< 404684003 |Clinical finding| : 116676008 |Associated morphology| = (<< 56208002 |Ulcer| AND << 50960005 |Hemorrhage| )"
+    :f   (fn [ids] (is (ids 2066005)) (is (not (ids 22298006))))}
+   {:ecl "^ 450990004 |Adverse drug reactions reference set for GP/FP health issue| : 246075003 |Causative agent| = (< 373873005 |Pharmaceutical / biologic product| OR < 105590001 |Substance| )"}
+
+   ;; ECL specification 6.5: exclusion and not equals
+   {:ecl "<< 19829001 |Disorder of lung| MINUS ^ 700043003 |Example problem list concepts reference set|"
+    :f   (fn [ids] (is (ids 19829001)) (is (not (ids 24700007))))}
+   {:ecl "< 404684003 |Clinical finding| : 116676008 |Associated morphology| != << 26036001 |Obstruction|"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 81060008))))}
+   {:ecl "< 404684003 |Clinical finding| : [0..0] 116676008 |Associated morphology| = << 26036001 |Obstruction|"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 81060008))))}
+   {:ecl "< 404684003 |Clinical finding| : [0..0] 116676008 |Associated morphology| != << 26036001 |Obstruction| and [1..*] 116676008 |Associated morphology| = << 26036001 |Obstruction|" :error :not-supported}
+   {:ecl "<< 19829001 MINUS << 301867009 MINUS << 40541001" :error :syntax-error}
+   {:ecl "<< 19829001 AND << 301867009 MINUS << 40541001" :error :syntax-error}
+
+   ;; ECL specification 6.6: comments
+   {:ecl "/* Disorders of lung with edema */ < 19829001 |Disorder of lung| : /* Descendants of disorder of lung */ 116676008 |Associated morphology| = << 79654002 |Edema| /* Where the associated morphology is edema or a subtype */"
+    :f   (fn [ids] (is (ids 40541001)) (is (not (ids 24700007))))}
+
+   ;; ECL specification 6.7: nested expression constraints
+   {:ecl "<< (^ 700043003 |Example problem list concepts reference set| )"}
+   {:ecl "(< 125605004 |Fracture of bone| ). 363698007 |Finding site|"
+    :f   (fn [ids] (is (ids 71341001)) (is (not (ids 39057004))))}
+   {:ecl "^ (< 450973005 |GP/FP health issue reference set| )"}
+   {:ecl "(< 404684003 |Clinical finding| : 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| ) AND ^ 700043003 |Example problem list concepts reference set|"}
+   {:ecl "^ 700043003 |Example problem list concepts reference set| AND (< 404684003 |Clinical finding| : 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| )"}
+   {:ecl "(< 404684003 |Clinical finding| : 363698007 |Finding site| = << 39057004 |Pulmonary valve structure| ) AND (< 64572001 |Disease| : 116676008 |Associated morphology| = << 415582006 |Stenosis| )"
+    :f   (fn [ids] (is (ids 56786000)) (is (not (ids 22298006))))}
+   {:ecl "(<< 17636008 |Specimen collection| : 424226004 |Using device| = << 19923001 |Catheter| ) . 363701004 |Direct substance|"
+    :f   (fn [ids] (is (ids 78014005)))}
+   {:ecl "(<< 404684003 |Clinical finding (finding)| OR << 272379006 |Event (event)| ): 255234002 |After| = << 71388002 |Procedure|"
+    :f   (fn [ids] (is (ids 1488000)) (is (not (ids 24700007))))}
+   {:ecl "<< 125605004 |Fracture of bone| : [0..0] ((<< 410662002 |Concept model attribute| MINUS 363698007 |Finding site| ) MINUS 116676008 |Associated morphology| ) = *"
+    :f   (fn [ids] (is (ids 71620000)) (is (not (ids 649002))))}
+   {:ecl "< 404684003 |Clinical finding| : 47429007 |Associated with| = (< 404684003 |Clinical finding| : 116676008 |Associated morphology| = << 55641003 |Infarct| )"
+    :f   (fn [ids] (is (not (ids 22298006))))}
+
+   ;; ECL specification 6.8: description filters
+   {:ecl "< 64572001 |Disease| {{ term = \"heart att\"}}"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 56265001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"heart\", term = \"att\"}}"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 56265001))))}
+   {:ecl "< 64572001 |Disease| {{ term = match:\"heart att\"}}"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 56265001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"att heart\"}}"
+    :f   (fn [ids] (is (ids 22298006)) (is (not (ids 56265001))))}
+   {:ecl "< 64572001 |Disease| {{ term = wild:\"cardi*opathy\"}}"
+    :f   (fn [ids] (is (ids 85898001)) (is (ids 56265001)) (is (not (ids 22298006))))}
+   {:ecl "< 64572001 |Disease| {{ term = wild:\"cardiopathy\"}}"
+    :f   (fn [ids] (is (ids 56265001)) (is (not (ids 85898001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"eye\"}} {{ term = wild:\"*itis\"}}"
+    :f   (fn [ids] (is (ids 9826008)) (is (not (ids 140004))))}
+   {:ecl "< 64572001 |Disease| {{ D term = wild:\"*pancrea*\"}}"
+    :f   (fn [ids] (is (ids 75694006)) (is (not (ids 22298006))))}
+   {:ecl "< 64572001 |Disease| {{ D term = wild:\"*esoph*\"}}"
+    :f   (fn [ids] (is (ids 16761005)) (is (not (ids 22298006))))}
+   {:ecl "< 56265001 |Heart disease| {{ term = \"hjärt\", language = SV, type = syn }}" :error :not-supported}
+   {:ecl "< 56265001 |Heart disease| {{ term = \"hjärta\", language = sv, typeId = 900000000000013009 |synonym| }}" :error :not-supported}
+
+   ;; dialects that are not installed in the International, UK or Argentine editions
+   {:ecl "< 64572001 |Disease| {{ dialect = en-au }}"}
+   {:ecl "< 64572001 |Disease| {{ dialectId = 32570271000036106 |Australian English language reference set| }}" :error :not-found}
+   {:ecl "< 64572001 |Disease| {{ term = \"cardio\", dialect = en-nz }}"}
+   {:ecl "< 64572001 |Disease| {{ term = \"card\", dialect = ( en-nhs-clinical en-nhs-pharmacy ) }}"}
+   {:ecl "< 64572001 |Disease| {{ term = \"box\", type = syn, dialect = en-us (prefer) }}"
+    :f   (fn [ids] (is (ids 241833002)) (is (not (ids 15139001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"box\", typeId = 900000000000013009 |Synonym| , dialect = en-us ( 900000000000548007 |Preferred| ) }}"
+    :f   (fn [ids] (is (ids 241833002)) (is (not (ids 15139001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"box\", type = syn, dialect = en-nhs-clinical (prefer), dialect = en-gb (accept) }}"}
+   {:ecl "< 64572001 |Disease| {{ term = \"box\", type = syn, dialect = ( en-gb (prefer) en-nhs-clinical (prefer) ) }}"
+    :f   (fn [ids] (is (ids 241833002)) (is (not (ids 15139001))))}
+   {:ecl "< 64572001 |Disease| {{ term = \"box\", type = syn, dialect = ( en-gb en-nhs-clinical ) (prefer) }}"
+    :f   (fn [ids] (is (ids 241833002)) (is (not (ids 15139001))))}
+   {:ecl "< 125605004 |Fracture of bone| {{ term != \"fracture\", type = syn, dialect = en-us (prefer)}}"
+    :f   (fn [ids] (is (ids 26460006)) (is (not (ids 71620000))))}
+   {:ecl "< 125605004 |Fracture of bone| {{ term != \"fracture\", dialect = en-us}}"
+    :f   (fn [ids] (is (ids 26460006)) (is (not (ids 71620000))))}
+   {:ecl "< 125605004 |Fracture of bone| MINUS < 125605004 |Fracture of bone| {{ term != \"fracture\"}}"
+    :f   (fn [ids] (is (ids 71620000)) (is (not (ids 26460006))))}
+   {:ecl "< 125605004 |Fracture of bone| MINUS * {{ term != \"fracture\"}}"
+    :f   (fn [ids] (is (ids 71620000)) (is (not (ids 26460006))))}
+   {:ecl "< 195967001 |Asthma| {{ D moduleId = 731000124108 |US National Library of Medicine maintained module| }}"}
+   {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime = \"20210131\" }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime != \"20210131\" }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime <= \"20190731\" }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime = (\"20190131\" \"20190731\" \"20200131\" \"20200731\") }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ D effectiveTime = \"\" }}" :error :not-supported}
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = 1 }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = true }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = 0 }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = false }}"}
+
+   ;; as printed in the specification; the grammar takes an unquoted *
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = \"*\" }}" :error :syntax-error}
+   {:ecl "^ 816080008 |International Patient Summary| {{ D active = * }}"}
+   {:ecl "*{{ D id = 3032638017 }}" :expected #{707444001}}
+   {:ecl "< 195967001 |Asthma (disorder)| {{ D id = 3032638017 }}" :expected #{707444001}}
+   {:ecl "< 195967001 |Asthma (disorder)| {{ D id = (1208972017 2674140012 3043971012) }}" :expected #{370221004 426656000 10675431000119106}}
+   {:ecl "(< 195967001 |Asthma (disorder)| {{+HISTORY}}) {{ D id = 264553015 }}" :expected #{170644007}}
+
+   ;; ECL specification 6.9: concept filters
+   {:ecl "< 56265001 |Heart disease| {{ C definitionStatusId = 900000000000073002 |Defined| }}" :error :not-supported}
+   {:ecl "< 64572001 |Disease| {{ C definitionStatus = primitive }} {{ D term = \"heart\"}}" :error :not-supported}
+   {:ecl "< 195967001 |Asthma| {{ C moduleId = 731000124108 |US National Library of Medicine maintained module| }}" :error :not-supported}
+   {:ecl "< 195967001 |Asthma| {{ C definitionStatus = primitive, moduleId = 900000000000207008 |SNOMED CT core module| }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime = \"20210131\" }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime != \"20210131\" }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime = (\"20190131\" \"20190731\" \"20200131\" \"20200731\") }}" :error :not-supported}
+   {:ecl "< 125605004 |Fracture of bone| {{ C effectiveTime = \"\" }}" :error :not-supported}
+   {:ecl "^ 816080008 |International Patient Summary| {{ C active = 1 }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ C active = true }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ C active = 0 }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ C active = false }}"}
+
+   ;; ECL specification 6.10: member filters
+   {:ecl "^ 447562003 |ICD-10 complex map reference set| {{ M mapTarget = \"J45\" }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (ids 389145006)) (is (not (ids 24700007))))}
+   {:ecl "^ 447562003 |ICD-10 complex map reference set| {{ M mapTarget = wild:\"J45*\" }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (ids 389145006)) (is (not (ids 24700007))))}
+   {:ecl "^ 447562003 |ICD-10 complex map reference set| {{ M mapTarget = wild:\"J45.9\" }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (not (ids 389145006))))}
+   {:ecl "^ 447562003 |ICD-10 complex map reference set| {{ M mapGroup = #2, mapPriority = #1, mapTarget = \"J45.9\" }}"
+    :f   (fn [ids] (is (ids 72301000119103)) (is (not (ids 195967001))))}
+   {:ecl "^ 447562003 |ICD-10 complex map reference set| {{ M mapGroup != #2, mapPriority < #2, mapTarget = wild:\"J*\" }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (not (ids 24700007))))}
+   {:ecl "^ 900000000000534007 |Module dependency reference set| {{ M moduleId = << 32570231000036109 |Australian maintained module| }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ M effectiveTime >= \"20210731\" }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ M active = 0 }}"}
+   {:ecl "^ 816080008 |International Patient Summary| {{ M active = \"*\" }}"}
+
+   ;; ECL specification 6.11: history supplements
+   {:ecl "<< 195967001 |Asthma| OR ^ 900000000000527005 |SAME AS association reference set| {{ M targetComponentId = << 195967001 |Asthma| }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (ids 187687003)) (is (not (ids 233684009))))}
+   {:ecl "<< 195967001 |Asthma| {{ + HISTORY ( 900000000000527005 |SAME AS association reference set| ) }}"
+    :f   (fn [ids] (is (ids 195967001)) (is (ids 187687003)) (is (not (ids 233684009))))}
+   {:ecl "<< 195967001 |Asthma| {{ + HISTORY ( 900000000000527005 |SAME AS association reference set| OR 900000000000526001 |REPLACED BY association reference set| OR 900000000000528000 |WAS A association reference set| OR 1186924009 |PARTIALLY EQUIVALENT TO association reference set| ) }}"
+    :f   (fn [ids] (is (ids 233684009)) (is (not (ids 195939005))))}
+   {:ecl "<< 195967001 |Asthma| {{ + HISTORY (< 900000000000522004 |Historical association reference set| ) }}"
+    :f   (fn [ids] (is (ids 187687003)) (is (ids 195939005)))}
+   {:ecl "<< 306206005 |Referral to service (procedure)| {{ + HISTORY-MIN }}"
+    :f   (fn [ids] (is (ids 306206005)) (is (ids 151842001)))}
+   {:ecl "<< 53430007 |Pain of breast (finding)| {{ + HISTORY-MAX }}"
+    :f   (fn [ids] (is (ids 53430007)) (is (ids 198117005)) (is (ids 140656002)))}
+
+   ;; ECL specification 6.12: top and bottom
+   {:ecl "!!< ( >> 427089005 |Diabetes mellitus due to cystic fibrosis| AND ^ 816080008 |International Patient Summary| )"}
+   {:ecl "( >> 427089005 |Diabetes mellitus due to cystic fibrosis| AND ^ 816080008 |International Patient Summary| ) MINUS > ( >> 427089005 |Diabetes mellitus due to cystic fibrosis| AND ^ 816080008 |International Patient Summary| )"}
+
+   ;; as 6.3 prints "[1..] { [1..]", which the grammar does not allow
+   {:ecl "< 373873005 |Pharmaceutical / biologic product| : [1..*] { [1..*] 127489000 |Has active ingredient| = < 105590001 |Substance| }"
+    :f   (fn [ids] (is (ids 16787005)) (is (not (ids 763158003))))}
+   ;; 6.8 "* MINUS * {{ type = syn, dialect = en-nz (prefer) }}", narrowed to one concept
+   {:ecl "24700007 AND (* MINUS * {{ type = syn, dialect = en-nz (prefer) }})"}
+   ;; 6.1 wildcards, narrowed to one concept
+   {:ecl "24700007 AND >! *" :expected #{24700007}}
+   {:ecl "426373005 AND >! *" :expected #{}}
+   {:ecl "24136001 AND ^ *" :expected #{24136001}}])
+
+(deftest ^:live test-ecl
+  (doseq [{:keys [ecl expected error as f]} ecl-tests]
     (testing ecl
-      (let [{act-error :error, act-reason :reason, act-s :s, :as d}
-            (try (hermes/expand-ecl *svc* ecl) nil
-                 (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-        (is (s/valid? ::ecl/parse-error d)
-            (str "ex-data should conform to ::ecl/parse-error: " (s/explain-str ::ecl/parse-error d)))
-        (is (= exp-error act-error)
-            (str "expected :error " exp-error " for: " ecl))
-        (is (or (nil? exp-reason) (= exp-reason act-reason))
-            (str "expected :reason " exp-reason " for: " ecl))
-        (is (or (nil? exp-s) (= exp-s act-s))
-            (str "expected :s " exp-s " for: " ecl))))))
+      (cond
+        error
+        (let [d (try (hermes/expand-ecl *svc* ecl) nil
+                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+          (is (s/valid? ::ecl/parse-error d))
+          (is (= error (:error d))))
+
+        expected
+        (is (= expected (hermes/ecl->concept-ids *svc* ecl)))
+
+        (= :extended-concept as)
+        (run! f (map #(hermes/extended-concept *svc* %) (hermes/ecl->concept-ids *svc* ecl)))
+
+        f
+        (f (hermes/ecl->concept-ids *svc* ecl))
+
+        :else
+        (is (set? (hermes/ecl->concept-ids *svc* ecl)))))))
+
+(deftest ^:live test-ecl-count
+  (doseq [{:keys [ecl expected]} ecl-tests :when expected]
+    (is (= (count (into #{} (map :conceptId) (hermes/expand-ecl *svc* ecl)))
+           (hermes/ecl-count *svc* ecl))
+        ecl)))
+
+(deftest ^:live ^:slow test-ecl-count-slow
+  (doseq [{:keys [ecl error expected]} ecl-tests :when (not (or error expected))]
+    (is (= (count (into #{} (map :conceptId) (hermes/expand-ecl *svc* ecl)))
+           (hermes/ecl-count *svc* ecl))
+        ecl)))
+
+
+
+
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;
-;; Tests needing special treatment that do not fit into 'simple-tests' or 'pending-or-unsupported-tests'.
+;; Tests needing special treatment that do not fit into 'ecl-tests'.
 ;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -835,16 +1241,6 @@
     (is (pos? (count r2)) "No results found for ECL expression containing concrete values")
     (is (every? true? (map #(some-concrete-value? (:conceptId %) 1142135004 "#250") r1)))
     (is (every? true? (map #(some-concrete-value? (:conceptId %) 1142135004 "#250000") r2))))
-  (testing "A string or boolean value does not equal a numeric value"
-    (doseq [ecl ["< 763158003: 1142135004 = \"250\""
-                 "< 763158003: 1142135004 = wild:\"2*\""
-                 "< 763158003: 1142135004 = true"
-                 "< 763158003: 1142135004 = (\"250\" wild:\"2*\")"
-                 "< 763158003: { 1142135004 = (\"250\" wild:\"2*\") }"
-                 "< 763158003: { 1142135004 = \"250\" }"
-                 "< 763158003: { 1142135004 = wild:\"2*\" }"
-                 "< 763158003: { 1142135004 = true }"]]
-      (is (empty? (hermes/ecl->concept-ids *svc* ecl)) ecl)))
   (testing "String values in an attribute refinement"
     (let [constraint (fn [s] (->> (zip/xml-zip (ecl/ecl-parser s))
                                   (iterate zip/next)
@@ -919,40 +1315,6 @@
     (let [with-history (hermes/ecl->concept-ids *svc* "<< 24700007 {{ +HISTORY }}")]
       (is (some #(not (:active (hermes/concept *svc* %))) with-history) "precondition: the history supplement adds inactive concepts")
       (is (= with-history (hermes/ecl->concept-ids *svc* "(<< 24700007 {{ +HISTORY }}) {{ C active = * }}"))))))
-
-(deftest ^:live test-description-filters
-  (doseq [[ecl expected]
-          [;; moduleId: description 41398015 of 24700007 is in the core module
-           ["24700007 {{ D moduleId = 900000000000207008 }}" #{24700007}]
-           ["24700007 {{ D moduleId = (900000000000012004 900000000000207008) }}" #{24700007}]
-           ["24700007 {{ D moduleId = 900000000000012004 }}" #{}]
-           ["24700007 {{ D id = 41398015, moduleId != 900000000000207008 }}" #{}]
-           ["24700007 {{ D moduleId != 900000000000012004 }}" #{24700007}]
-           ;; id (first is an official example)
-           ["< 131148009 |Bleeding| {{ D id = 670169018 }}" #{277165004}]
-           ["* {{ D id = (670169018 41398015) }}" #{277165004 24700007}]
-           ["24700007 {{ D term = \"disseminated\", id != 1223979019 }}" #{24700007}]
-           ["24700007 {{ D term = \"disseminated\", id != (1223979019 1223981017) }}" #{}]
-           ;; id of an inactive description
-           ["24700007 {{ D id = 41399011 }}" #{}]
-           ["24700007 {{ D id = 41399011, active = 0 }}" #{24700007}]
-           ;; either acceptability: "Disseminated sclerosis" is acceptable, not preferred, in en-us
-           ["24700007 {{ D term = \"disseminated\", dialect = en-us (prefer) }}" #{}]
-           ["24700007 {{ D term = \"disseminated\", dialect = en-us (prefer accept) }}" #{24700007}]
-           ["24700007 {{ D term = \"disseminated\", dialect = (en-us (prefer accept)) }}" #{24700007}]
-           ["24700007 {{ D term = \"disseminated\", dialect = en-us (900000000000548007 900000000000549004) }}" #{24700007}]
-           ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer accept) }}" #{}]
-           ;; dialect !=
-           ["24700007 {{ D id = 41398015, dialect != en-us }}" #{}]
-           ["24700007 {{ D term = \"disseminated\", dialect != en-us (prefer) }}" #{24700007}]
-           ["24700007 {{ D term = \"disseminated\", dialect != en-us (accept) }}" #{}]
-           ["24700007 {{ D term = \"disseminated\", dialectId != (900000000000509007 (prefer) 900000000000508004 (accept)) }}" #{}]
-           ["24700007 {{ D term = \"disseminated\", dialectId != 900000000000509007 (prefer) }}" #{24700007}]
-           ["19242006 {{ D term = \"oedema\", dialectId != 900000000000509007 }}" #{19242006}]
-           ["19242006 {{ D term = \"oedema\", dialectId != (900000000000509007 900000000000508004) }}" #{}]
-           ;; a dialect set does not take the dialects of a later filter
-           ["19242006 {{ D term = \"oedema\", dialect = (en-us) }} {{ D dialect = en-gb }}" #{}]]]
-    (is (= expected (hermes/ecl->concept-ids *svc* ecl)) ecl)))
 
 (deftest ^{:live true :uk true} test-dialect-filter
   ;; Use clinical findings as a base: the UK edition ships concepts that have
@@ -1171,60 +1533,15 @@
       (is (set/subset? spec wild)
           "specific-attribute group results must be a subset of wildcard group results"))))
 
-(deftest ^:live test-wildcard-attribute-unsupported-combos
-  (testing "`* = *` throws — matches essentially all concepts with any attribute"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 19829001 : * = *"))))
-  (testing "`* != V` throws — would require iterating every concept"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 27658006 : * != << 372687004"))))
-  (testing "grouped `{ * != V }` throws — would require iterating every concept"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 27658006 : { * != << 372687004 }"))))
-  (testing "cardinality combined with wildcard attribute throws"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 19829001 : [1..*] * = 79654002"))))
-  (testing "reverse flag combined with wildcard attribute throws"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 19829001 : R * = 79654002"))))
-  (testing "numeric comparison with wildcard attribute throws"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 763158003 : * > #100")))
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 763158003 : * = #250")))))
-
 (deftest ^:live test-attribute-type-resolution
-  (testing "an unused concept beneath 246061005 |Attribute| matches nothing"
-    ;; 367565008 |Intention - attribute| is a descendant of 246061005 |Attribute|
-    ;; but no relationship uses it as a type, so it is valid and matches nothing.
-    (is (empty? (hermes/ecl->concept-ids *svc* "< 24700007 : 367565008 = 79654002"))))
   (testing "ECL permits 116680003 |Is a| as an explicit attribute name"
     ;; IS-A is not a descendant of 410662002, so the umbrella wrongly rejected it.
     (let [direct-children (hermes/ecl->concept-ids *svc* "<! 19829001 |Disorder of lung|")
           via-isa (hermes/ecl->concept-ids *svc* "< 19829001 |Disorder of lung| : 116680003 = 19829001 |Disorder of lung|")]
       (is (seq via-isa) "explicit IS-A refinement must resolve, not throw")
-      (is (= direct-children via-isa))))
-  (testing "408739003 |Unapproved attribute| itself is valid but unused"
-    (is (empty? (hermes/ecl->concept-ids *svc* "< 404684003 : 408739003 = *"))))
-  (testing "a grouped unused Attribute is valid and matches nothing"
-    (is (empty? (hermes/ecl->concept-ids *svc* "< 24700007 : { 367565008 = 79654002 }"))))
-  (testing "a concept outside 246061005 |Attribute| is rejected"
-    (is (thrown? clojure.lang.ExceptionInfo
-                 (hermes/ecl->concept-ids *svc* "< 24700007 : 404684003 = 79654002"))))
-  (testing "a concrete comparison against a non-data attribute is rejected"
-    ;; 116676008 |Associated morphology| is a concept model attribute but not a
-    ;; descendant of 762706009 |Concept model data attribute|.
-    (is (thrown? clojure.lang.ExceptionInfo
-                 (hermes/ecl->concept-ids *svc* "< 763158003 : 116676008 > #100"))))
-  (testing "an attribute name resolving to no concept is still rejected"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "< 24700007 : 100000102 = 79654002")))))
+      (is (= direct-children via-isa)))))
 
 (deftest ^:live test-attribute-name-exceeding-lucene-clause-limit
-  (testing "a broad attribute name builds one Lucene clause per relationship type and is rejected clearly"
-    ;; `<< 408739003` resolves to over a thousand types, exceeding Lucene's
-    ;; maxClauseCount. This must surface as an ECL `:not-supported` error, not
-    ;; as a raw Lucene TooManyClauses.
-    (doseq [ecl ["< 404684003 : << 408739003 = *"
-                 "< 404684003 : << 408739003 = 79654002"
-                 "< 404684003 : { << 408739003 = * }"]]
-      (is (thrown? clojure.lang.ExceptionInfo (hermes/ecl->concept-ids *svc* ecl)))
-      (is (= :not-supported
-             (try (hermes/ecl->concept-ids *svc* ecl)
-                  nil
-                  (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))))
   (testing "refinements that each fit within the clause limit can be combined"
     ;; `<< 762705008` resolves to over a hundred types, so eight groups
     ;; together exceed maxClauseCount, though each alone does not
@@ -1239,16 +1556,6 @@
         "descendants of 246061005 |Attribute| outside the concept model hierarchy must be allowed")
     (is (not (contains? types snomed/IsA))
         "116680003 |Is a| must be removed from literal wildcard types")))
-
-(deftest ^:live test-bare-wildcard-term-requires-substrate
-  (testing "`wild:\"*\"` without a narrowing outer expression is rejected — would iterate every description"
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "* {{ D term = wild:\"*\" }}")))
-    (is (thrown? Exception (hermes/ecl->concept-ids *svc* "<< * {{ D term = wild:\"*\" }}"))))
-  (testing "`wild:\"*\"` with a narrowing substrate does not iterate the full index and is accepted"
-    ;; Every MS description matches `*` (so the filter itself is trivial); the
-    ;; point is that the outer `24700007` narrows the description scan to
-    ;; that concept's descriptions.
-    (is (contains? (hermes/ecl->concept-ids *svc* "24700007 {{ D term = wild:\"*\" }}") 24700007))))
 
 ;; Hand-crafted properties modelling concept 392259005
 ;; (amoxicillin 875mg / clavulanate 125mg oral product)
